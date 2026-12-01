@@ -1,0 +1,1266 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  ClipboardList,
+  Cloud,
+  Flower2,
+  HardDrive,
+  LayoutDashboard,
+  MailCheck,
+  Menu,
+  RotateCcw,
+  Sparkles,
+  Sprout,
+  X,
+} from 'lucide-react';
+import {
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+  User as FirebaseUser,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+  OperationType,
+  testFirestoreConnection,
+} from './firebase';
+import { BOTANICAL_SPECIES, getGrowthStageInfo } from './data/botanicalSpecies';
+import {
+  createInitialTasks,
+  DEFAULT_DATE_KEY,
+  DEFAULT_ROADMAP_CONFIG,
+} from './data/defaultRoadmap';
+import {
+  ExtractedEmailTask,
+  FeedbackEntry,
+  RiskItem,
+  RoadmapConfig,
+  RoadmapTask,
+  ScenarioKey,
+  ScenarioPlan,
+  TaskKind,
+  UserProfile,
+  ViewName,
+} from './types';
+import { DashboardView } from './components/DashboardView';
+import { BuilderView } from './components/BuilderView';
+import { SeraView } from './components/SeraView';
+import { EmailControlModal } from './components/EmailControlModal';
+import { ExportModal } from './components/ExportModal';
+
+const LOCAL_STORAGE_KEY = 'akilli_yol_haritasi_v3';
+
+interface LocalSnapshot {
+  config: RoadmapConfig;
+  tasks: RoadmapTask[];
+  feedbackHistory: FeedbackEntry[];
+}
+
+interface ToastItem {
+  id: string;
+  message: string;
+  isError?: boolean;
+}
+
+function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}-${Date.now()}-${rand}`;
+}
+
+export default function App() {
+  const [view, setView] = useState<ViewName>('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [config, setConfig] = useState<RoadmapConfig>(DEFAULT_ROADMAP_CONFIG);
+  const [tasks, setTasks] = useState<RoadmapTask[]>(() =>
+    createInitialTasks(DEFAULT_DATE_KEY)
+  );
+  const [feedbackHistory, setFeedbackHistory] = useState<FeedbackEntry[]>([]);
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(DEFAULT_DATE_KEY);
+
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailModalTab, setEmailModalTab] = useState<'verify' | 'scan'>('verify');
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const notify = useCallback((message: string, isError = false) => {
+    const id = makeSafeId('toast');
+    setToasts((prev) => [...prev, { id, message, isError }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3400);
+  }, []);
+
+  // Yerel depolamayı yükle (giriş yapılmadığında)
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (raw) {
+        const parsed: LocalSnapshot = JSON.parse(raw);
+        if (parsed.config) setConfig(parsed.config);
+        if (Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
+          setTasks(parsed.tasks);
+        }
+        if (Array.isArray(parsed.feedbackHistory)) {
+          setFeedbackHistory(parsed.feedbackHistory);
+        }
+      }
+    } catch {
+      // ignore corrupted local snapshot
+    }
+  }, []);
+
+  // Yerel depolamayı senkronize et
+  useEffect(() => {
+    if (!firebaseUser) {
+      try {
+        const snapshot: LocalSnapshot = { config, tasks, feedbackHistory };
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+  }, [config, tasks, feedbackHistory, firebaseUser]);
+
+  // Firestore bağlantı testi & Auth listener
+  useEffect(() => {
+    void testFirestoreConnection();
+
+    const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (!fbUser) {
+        setUserProfile(null);
+        return;
+      }
+
+      const profile: UserProfile = {
+        uid: fbUser.uid,
+        email: fbUser.email || '',
+        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Öğrenci',
+        role: 'Kişisel Gelişim & Planlama',
+        emailVerified: fbUser.emailVerified,
+      };
+      setUserProfile(profile);
+
+      if (!fbUser.emailVerified) return;
+
+      // Kullanıcı dokümanını oluştur/güncelle
+      const userDocRef = doc(db, 'users', fbUser.uid);
+      try {
+        const snap = await getDoc(userDocRef);
+        if (!snap.exists()) {
+          await setDoc(userDocRef, {
+            uid: fbUser.uid,
+            email: profile.email.slice(0, 254),
+            displayName: profile.displayName.slice(0, 120),
+            role: profile.role.slice(0, 120),
+            emailVerified: fbUser.emailVerified,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(userDocRef, {
+            email: profile.email.slice(0, 254),
+            displayName: profile.displayName.slice(0, 120),
+            emailVerified: fbUser.emailVerified,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        // Yol haritası ana yapılandırma dokümanını kontrol et
+        const roadmapDocRef = doc(db, 'users', fbUser.uid, 'roadmaps', 'main');
+        const roadmapSnap = await getDoc(roadmapDocRef);
+        if (!roadmapSnap.exists()) {
+          await setDoc(roadmapDocRef, {
+            ownerId: fbUser.uid,
+            ...DEFAULT_ROADMAP_CONFIG,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+
+          const batch = writeBatch(db);
+          for (const task of createInitialTasks(DEFAULT_DATE_KEY)) {
+            const tRef = doc(db, 'users', fbUser.uid, 'tasks', task.id);
+            batch.set(tRef, {
+              ownerId: fbUser.uid,
+              kind: task.kind,
+              dateKey: task.dateKey,
+              timeLabel: task.timeLabel,
+              title: task.title,
+              duration: task.duration,
+              durationMins: task.durationMins,
+              tag: task.tag,
+              resourceType: task.resourceType,
+              done: task.done,
+              source: task.source,
+              feedbackNote: task.feedbackNote,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+      }
+    });
+
+    return () => unsubAuth();
+  }, []);
+
+  // Firestore canlı abonelikleri (giriş yapıldığında)
+  useEffect(() => {
+    if (!firebaseUser || !firebaseUser.emailVerified) return;
+
+    const uid = firebaseUser.uid;
+    const roadmapRef = doc(db, 'users', uid, 'roadmaps', 'main');
+    const tasksQuery = query(
+      collection(db, 'users', uid, 'tasks'),
+      where('ownerId', '==', uid)
+    );
+    const logsQuery = query(
+      collection(db, 'users', uid, 'feedbackLogs'),
+      where('ownerId', '==', uid),
+      orderBy('createdAt', 'desc')
+    );
+
+    const unsubRoadmap = onSnapshot(
+      roadmapRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setConfig({
+            goal: String(data.goal || DEFAULT_ROADMAP_CONFIG.goal),
+            hours: Number(data.hours || 6),
+            style: String(data.style || DEFAULT_ROADMAP_CONFIG.style),
+            constraints: String(data.constraints || ''),
+            activeScenarioKey: (data.activeScenarioKey as ScenarioKey) || 'B',
+            activePlantIndex: Number(data.activePlantIndex || 0),
+            activePlantGrowth: Number(data.activePlantGrowth || 0),
+            unlockedCount: Number(data.unlockedCount || 1),
+            awardedTaskIds: Array.isArray(data.awardedTaskIds) ? data.awardedTaskIds : [],
+            latestBotanicalNote: String(
+              data.latestBotanicalNote || DEFAULT_ROADMAP_CONFIG.latestBotanicalNote
+            ),
+            weeklyChartMinutes: Array.isArray(data.weeklyChartMinutes)
+              ? data.weeklyChartMinutes
+              : DEFAULT_ROADMAP_CONFIG.weeklyChartMinutes,
+            scenarios: data.scenarios || DEFAULT_ROADMAP_CONFIG.scenarios,
+            risks: Array.isArray(data.risks) ? data.risks : DEFAULT_ROADMAP_CONFIG.risks,
+          });
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}/roadmaps/main`)
+    );
+
+    const unsubTasks = onSnapshot(
+      tasksQuery,
+      (snap) => {
+        const loaded: RoadmapTask[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            kind: data.kind,
+            dateKey: data.dateKey,
+            timeLabel: data.timeLabel,
+            title: data.title,
+            duration: data.duration,
+            durationMins: Number(data.durationMins || 30),
+            tag: data.tag || '',
+            resourceType: data.resourceType || '',
+            done: Boolean(data.done),
+            source: data.source || 'ai',
+            feedbackNote: data.feedbackNote || '',
+          };
+        });
+        setTasks(loaded);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`)
+    );
+
+    const unsubLogs = onSnapshot(
+      logsQuery,
+      (snap) => {
+        const logs: FeedbackEntry[] = snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: d.id,
+            userPrompt: String(data.userPrompt || ''),
+            aiReply: String(data.aiReply || ''),
+            feedbackSummary: String(data.aiReply || ''),
+            affectedCount: Number(data.affectedCount || 0),
+            dateKey: String(data.dateKey || DEFAULT_DATE_KEY),
+            durationMs: 0,
+            createdAtIso: new Date().toISOString(),
+          };
+        });
+        setFeedbackHistory((prev) => {
+          if (logs.length === 0) return prev;
+          return logs.map((l) => {
+            const match = prev.find((p) => p.id === l.id);
+            return match ? { ...l, feedbackSummary: match.feedbackSummary, durationMs: match.durationMs } : l;
+          });
+        });
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/feedbackLogs`)
+    );
+
+    return () => {
+      unsubRoadmap();
+      unsubTasks();
+      unsubLogs();
+    };
+  }, [firebaseUser]);
+
+  // Yardımcı: Config'i Firestore + State üzerinde güncelle
+  const persistConfig = useCallback(
+    async (nextConfig: RoadmapConfig) => {
+      setConfig(nextConfig);
+      if (firebaseUser && firebaseUser.emailVerified) {
+        const ref = doc(db, 'users', firebaseUser.uid, 'roadmaps', 'main');
+        try {
+          await updateDoc(ref, {
+            goal: nextConfig.goal.slice(0, 200),
+            hours: Math.min(80, Math.max(1, nextConfig.hours)),
+            style: nextConfig.style.slice(0, 80),
+            constraints: nextConfig.constraints.slice(0, 500),
+            activeScenarioKey: nextConfig.activeScenarioKey,
+            activePlantIndex: nextConfig.activePlantIndex,
+            activePlantGrowth: nextConfig.activePlantGrowth,
+            unlockedCount: nextConfig.unlockedCount,
+            latestBotanicalNote: nextConfig.latestBotanicalNote.slice(0, 1000),
+            awardedTaskIds: nextConfig.awardedTaskIds.slice(0, 500),
+            weeklyChartMinutes: nextConfig.weeklyChartMinutes,
+            scenarios: nextConfig.scenarios,
+            risks: nextConfig.risks.slice(0, 10),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(
+            err,
+            OperationType.UPDATE,
+            `users/${firebaseUser.uid}/roadmaps/main`
+          );
+        }
+      }
+    },
+    [firebaseUser]
+  );
+
+  // Google ile Giriş & E-posta Doğrulama
+  const handleGoogleSignIn = async () => {
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      notify(`Hoş geldin ${cred.user.displayName || cred.user.email}! E-posta doğrulandı.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google girişi tamamlanamadı.';
+      notify(msg, true);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    notify('Hesabınızdan çıkış yapıldı.');
+  };
+
+  // Görev Tamamlama & Botanik Büyüme
+  const handleToggleTask = async (taskId: string) => {
+    const target = tasks.find((t) => t.id === taskId);
+    if (!target) return;
+    const nextDone = !target.done;
+
+    setTasks((prev) =>
+      prev.map((t) => (t.id === taskId ? { ...t, done: nextDone } : t))
+    );
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid, 'tasks', taskId), {
+          done: nextDone,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `users/${firebaseUser.uid}/tasks/${taskId}`
+        );
+      }
+    }
+
+    // Grafik süresini güncelle
+    const updatedChart = config.weeklyChartMinutes.map((d) =>
+      d.active
+        ? { ...d, mins: Math.max(15, d.mins + (nextDone ? target.durationMins : -target.durationMins)) }
+        : d
+    );
+
+    // Botanik büyüme (görev başına 1 kez +%25)
+    let nextPlantIdx = config.activePlantIndex;
+    let nextGrowth = config.activePlantGrowth;
+    let nextUnlocked = config.unlockedCount;
+    let nextNote = config.latestBotanicalNote;
+    let nextAwarded = config.awardedTaskIds;
+
+    if (nextDone && !config.awardedTaskIds.includes(taskId)) {
+      nextAwarded = [...config.awardedTaskIds, taskId];
+      nextGrowth = config.activePlantGrowth + 25;
+
+      if (nextGrowth >= 100) {
+        const completedPlant = BOTANICAL_SPECIES[config.activePlantIndex];
+        const candidateIdx = Math.min(
+          BOTANICAL_SPECIES.length - 1,
+          config.activePlantIndex + 1
+        );
+        const unlockedNew = candidateIdx > config.activePlantIndex;
+        nextPlantIdx = candidateIdx;
+        nextUnlocked = Math.max(config.unlockedCount, candidateIdx + 1);
+        nextGrowth = unlockedNew ? 0 : 100;
+        nextNote = completedPlant.aiUnlockNote;
+
+        const nextPlant = BOTANICAL_SPECIES[nextPlantIdx];
+        notify(`${completedPlant.name} olgunlaştı! Yeni kilit açıldı: ${nextPlant.name}`);
+      }
+    }
+
+    await persistConfig({
+      ...config,
+      activePlantIndex: nextPlantIdx,
+      activePlantGrowth: nextGrowth,
+      unlockedCount: nextUnlocked,
+      latestBotanicalNote: nextNote,
+      awardedTaskIds: nextAwarded,
+      weeklyChartMinutes: updatedChart,
+    });
+  };
+
+  // Manuel Görev / Kaynak / Zaman Bloğu Ekleme
+  const handleAddManualTask = async (input: {
+    kind: TaskKind;
+    dateKey: string;
+    timeLabel: string;
+    title: string;
+    durationMins: number;
+    tag: string;
+    resourceType: string;
+  }) => {
+    const newTask: RoadmapTask = {
+      id: makeSafeId('man'),
+      kind: input.kind,
+      dateKey: input.dateKey,
+      timeLabel: input.timeLabel.slice(0, 40),
+      title: input.title.slice(0, 240),
+      duration: `${input.durationMins} dk`,
+      durationMins: Math.min(600, Math.max(1, input.durationMins)),
+      tag: input.tag.slice(0, 40),
+      resourceType: input.resourceType.slice(0, 40),
+      done: false,
+      source: 'manual',
+      feedbackNote: '',
+    };
+
+    setTasks((prev) => [newTask, ...prev]);
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        await setDoc(doc(db, 'users', firebaseUser.uid, 'tasks', newTask.id), {
+          ownerId: firebaseUser.uid,
+          kind: newTask.kind,
+          dateKey: newTask.dateKey,
+          timeLabel: newTask.timeLabel,
+          title: newTask.title,
+          duration: newTask.duration,
+          durationMins: newTask.durationMins,
+          tag: newTask.tag,
+          resourceType: newTask.resourceType,
+          done: newTask.done,
+          source: newTask.source,
+          feedbackNote: newTask.feedbackNote,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.CREATE,
+          `users/${firebaseUser.uid}/tasks/${newTask.id}`
+        );
+      }
+    }
+
+    notify('Manuel öğe programa eklendi.');
+  };
+
+  // Manuel Güncelleme
+  const handleUpdateManualTask = async (
+    taskId: string,
+    updates: { title: string; timeLabel: string; durationMins: number }
+  ) => {
+    const cleanMins = Math.min(600, Math.max(1, updates.durationMins));
+    const cleanTitle = updates.title.slice(0, 240);
+    const cleanTime = updates.timeLabel.slice(0, 40);
+    const cleanDuration = `${cleanMins} dk`;
+
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              title: cleanTitle,
+              timeLabel: cleanTime,
+              durationMins: cleanMins,
+              duration: cleanDuration,
+            }
+          : t
+      )
+    );
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid, 'tasks', taskId), {
+          title: cleanTitle,
+          timeLabel: cleanTime,
+          durationMins: cleanMins,
+          duration: cleanDuration,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.UPDATE,
+          `users/${firebaseUser.uid}/tasks/${taskId}`
+        );
+      }
+    }
+
+    notify('Görev güncellendi.');
+  };
+
+  // Silme
+  const handleDeleteTask = async (taskId: string) => {
+    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        await deleteDoc(doc(db, 'users', firebaseUser.uid, 'tasks', taskId));
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `users/${firebaseUser.uid}/tasks/${taskId}`
+        );
+      }
+    }
+    notify('Öğe programdan kaldırıldı.');
+  };
+
+  // E-posta Taramasından Çıkan Görevleri Programa Ekleme
+  const handleAddScannedTasks = async (
+    extracted: ExtractedEmailTask[],
+    summary: string
+  ) => {
+    const shortNote = summary.slice(0, 120);
+    const created: RoadmapTask[] = extracted.map((item) => ({
+      id: makeSafeId('eml'),
+      kind: item.kind,
+      dateKey: item.kind === 'daily' || item.kind === 'timeline' ? selectedDateKey : 'general',
+      timeLabel: item.timeLabel.slice(0, 40),
+      title: item.title.slice(0, 240),
+      duration: item.duration.slice(0, 40),
+      durationMins: Math.min(600, Math.max(5, item.durationMins || 30)),
+      tag: item.tag.slice(0, 40),
+      resourceType: item.resourceType.slice(0, 40),
+      done: false,
+      source: 'email-scan',
+      feedbackNote: shortNote,
+    }));
+
+    setTasks((prev) => [...created, ...prev]);
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        const batch = writeBatch(db);
+        for (const t of created) {
+          batch.set(doc(db, 'users', firebaseUser.uid, 'tasks', t.id), {
+            ownerId: firebaseUser.uid,
+            kind: t.kind,
+            dateKey: t.dateKey,
+            timeLabel: t.timeLabel,
+            title: t.title,
+            duration: t.duration,
+            durationMins: t.durationMins,
+            tag: t.tag,
+            resourceType: t.resourceType,
+            done: t.done,
+            source: t.source,
+            feedbackNote: t.feedbackNote,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/tasks`);
+      }
+    }
+
+    notify(`E-postadan çıkarılan ${created.length} öğe programa eklendi!`);
+  };
+
+  // AI Geri Bildirim & Görünür Revizyon Uygulama
+  const handleApplyAiFeedback = async (
+    feedbackText: string
+  ): Promise<{ reply: string; durationMs: number } | null> => {
+    const currentDaily = tasks.filter(
+      (t) => t.kind === 'daily' && t.dateKey === selectedDateKey
+    );
+    const weekly = tasks.filter((t) => t.kind === 'weekly');
+    const resources = tasks.filter((t) => t.kind === 'resource');
+
+    try {
+      const res = await fetch('/api/ai/revise', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          feedback: feedbackText,
+          goal: config.goal,
+          style: config.style,
+          dateKey: selectedDateKey,
+          currentTasks: currentDaily,
+          weeklyTasks: weekly,
+          resources,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || 'AI geri bildirimi işlenemedi.', true);
+        return null;
+      }
+
+      const newDaily: RoadmapTask[] = (data.updatedDailyTasks || []).map(
+        (t: {
+          timeLabel: string;
+          title: string;
+          duration: string;
+          durationMins: number;
+          done: boolean;
+          changeReason: string;
+        }) => ({
+          id: makeSafeId('rev'),
+          kind: 'daily' as const,
+          dateKey: selectedDateKey,
+          timeLabel: (t.timeLabel || 'Odak').slice(0, 40),
+          title: t.title.slice(0, 240),
+          duration: (t.duration || `${t.durationMins || 30} dk`).slice(0, 40),
+          durationMins: Math.min(600, Math.max(5, Number(t.durationMins) || 30)),
+          tag: 'Revize',
+          resourceType: 'Görev',
+          done: Boolean(t.done),
+          source: 'ai-feedback' as const,
+          feedbackNote: (t.changeReason || data.feedbackSummary || '').slice(0, 300),
+        })
+      );
+
+      const newTimeline: RoadmapTask[] = (data.updatedTimelineBlocks || []).map(
+        (b: {
+          timeLabel: string;
+          title: string;
+          duration: string;
+          durationMins: number;
+          tag: string;
+          changeReason: string;
+        }) => ({
+          id: makeSafeId('revtl'),
+          kind: 'timeline' as const,
+          dateKey: selectedDateKey,
+          timeLabel: (b.timeLabel || '18:00').slice(0, 40),
+          title: b.title.slice(0, 240),
+          duration: (b.duration || `${b.durationMins || 30} dk`).slice(0, 40),
+          durationMins: Math.min(600, Math.max(5, Number(b.durationMins) || 30)),
+          tag: (b.tag || 'Revize').slice(0, 40),
+          resourceType: 'Blok',
+          done: false,
+          source: 'ai-feedback' as const,
+          feedbackNote: (b.changeReason || data.feedbackSummary || '').slice(0, 300),
+        })
+      );
+
+      const addedRes: RoadmapTask[] = (data.addedResources || []).map(
+        (r: {
+          resourceType: string;
+          title: string;
+          duration: string;
+          durationMins: number;
+          tag: string;
+          changeReason: string;
+        }) => ({
+          id: makeSafeId('revres'),
+          kind: 'resource' as const,
+          dateKey: 'general',
+          timeLabel: (r.tag || 'Kaynak').slice(0, 40),
+          title: r.title.slice(0, 240),
+          duration: (r.duration || `${r.durationMins || 30} dk`).slice(0, 40),
+          durationMins: Math.min(600, Math.max(5, Number(r.durationMins) || 30)),
+          tag: (r.tag || 'Okuma').slice(0, 40),
+          resourceType: (r.resourceType || 'Doküman').slice(0, 40),
+          done: false,
+          source: 'ai-feedback' as const,
+          feedbackNote: (r.changeReason || data.feedbackSummary || '').slice(0, 300),
+        })
+      );
+
+      // Seçili güne ait eski AI-görevlerini ve AI-zaman bloklarını yenileriyle değiştir, manuel eklenenleri koru!
+      const toRemoveIds = new Set(
+        tasks
+          .filter(
+            (t) =>
+              t.dateKey === selectedDateKey &&
+              (t.kind === 'daily' || t.kind === 'timeline') &&
+              t.source !== 'manual'
+          )
+          .map((t) => t.id)
+      );
+
+      const keptTasks = tasks.filter((t) => !toRemoveIds.has(t.id));
+      const nextAllTasks = [...newDaily, ...newTimeline, ...addedRes, ...keptTasks];
+      setTasks(nextAllTasks);
+
+      const affectedCount = newDaily.length + newTimeline.length + addedRes.length;
+      const fbEntry: FeedbackEntry = {
+        id: makeSafeId('fb'),
+        userPrompt: feedbackText.slice(0, 500),
+        aiReply: String(data.reply || '').slice(0, 1000),
+        feedbackSummary: String(data.feedbackSummary || data.reply || '').slice(0, 500),
+        affectedCount,
+        dateKey: selectedDateKey,
+        durationMs: Number(data.durationMs || 0),
+        createdAtIso: new Date().toISOString(),
+      };
+      setFeedbackHistory((prev) => [fbEntry, ...prev]);
+
+      if (firebaseUser && firebaseUser.emailVerified) {
+        try {
+          const batch = writeBatch(db);
+          for (const id of toRemoveIds) {
+            batch.delete(doc(db, 'users', firebaseUser.uid, 'tasks', id));
+          }
+          for (const t of [...newDaily, ...newTimeline, ...addedRes]) {
+            batch.set(doc(db, 'users', firebaseUser.uid, 'tasks', t.id), {
+              ownerId: firebaseUser.uid,
+              kind: t.kind,
+              dateKey: t.dateKey,
+              timeLabel: t.timeLabel,
+              title: t.title,
+              duration: t.duration,
+              durationMins: t.durationMins,
+              tag: t.tag,
+              resourceType: t.resourceType,
+              done: t.done,
+              source: t.source,
+              feedbackNote: t.feedbackNote,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+          batch.set(doc(db, 'users', firebaseUser.uid, 'feedbackLogs', fbEntry.id), {
+            ownerId: firebaseUser.uid,
+            userPrompt: fbEntry.userPrompt,
+            aiReply: fbEntry.feedbackSummary,
+            affectedCount: fbEntry.affectedCount,
+            dateKey: fbEntry.dateKey,
+            createdAt: serverTimestamp(),
+          });
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/tasks`);
+        }
+      }
+
+      notify(`Geri bildiriminiz ${fbEntry.durationMs} ms içinde programa uygulandı!`);
+      return { reply: data.reply, durationMs: fbEntry.durationMs };
+    } catch {
+      notify('AI geri bildirim sunucusuna bağlanılamadı.', true);
+      return null;
+    }
+  };
+
+  // Strateji Oluşturucu Senaryo Aktarımı
+  const handleApplyScenario = async (
+    key: ScenarioKey,
+    goal: string,
+    hours: number,
+    style: string,
+    constraints: string
+  ) => {
+    const sc = config.scenarios[key];
+    const generatedTasks: RoadmapTask[] = [
+      ...sc.dailyTasks.map((t) => ({
+        id: makeSafeId(`d${key}`),
+        kind: 'daily' as const,
+        dateKey: selectedDateKey,
+        timeLabel: t.time.slice(0, 40),
+        title: t.title.slice(0, 240),
+        duration: t.duration.slice(0, 40),
+        durationMins: Math.min(600, Math.max(5, t.durationMins || 45)),
+        tag: 'Odak',
+        resourceType: 'Görev',
+        done: false,
+        source: 'ai' as const,
+        feedbackNote: '',
+      })),
+      ...sc.weeklyTasks.map((w) => ({
+        id: makeSafeId(`w${key}`),
+        kind: 'weekly' as const,
+        dateKey: 'general',
+        timeLabel: w.week.slice(0, 40),
+        title: w.title.slice(0, 240),
+        duration: w.duration.slice(0, 40),
+        durationMins: Math.min(600, Math.max(15, w.durationMins || 180)),
+        tag: 'Haftalık',
+        resourceType: 'Haftalık',
+        done: false,
+        source: 'ai' as const,
+        feedbackNote: '',
+      })),
+      ...sc.resources.map((r) => ({
+        id: makeSafeId(`r${key}`),
+        kind: 'resource' as const,
+        dateKey: 'general',
+        timeLabel: r.tag.slice(0, 40),
+        title: r.title.slice(0, 240),
+        duration: r.duration.slice(0, 40),
+        durationMins: Math.min(600, Math.max(5, r.durationMins || 30)),
+        tag: r.tag.slice(0, 40),
+        resourceType: r.type.slice(0, 40),
+        done: false,
+        source: 'ai' as const,
+        feedbackNote: '',
+      })),
+      ...sc.dailyTasks.map((t) => ({
+        id: makeSafeId(`tl${key}`),
+        kind: 'timeline' as const,
+        dateKey: selectedDateKey,
+        timeLabel: t.time.slice(0, 40),
+        title: t.title.slice(0, 240),
+        duration: t.duration.slice(0, 40),
+        durationMins: Math.min(600, Math.max(5, t.durationMins || 45)),
+        tag: style.split(' ')[0].slice(0, 40),
+        resourceType: 'Blok',
+        done: false,
+        source: 'ai' as const,
+        feedbackNote: '',
+      })),
+    ];
+
+    // Kullanıcının manuel eklediklerini koru!
+    const manualKept = tasks.filter((t) => t.source === 'manual');
+    const oldAiIds = tasks.filter((t) => t.source !== 'manual').map((t) => t.id);
+
+    setTasks([...generatedTasks, ...manualKept]);
+    await persistConfig({
+      ...config,
+      goal,
+      hours,
+      style,
+      constraints,
+      activeScenarioKey: key,
+    });
+
+    if (firebaseUser && firebaseUser.emailVerified) {
+      try {
+        const batch = writeBatch(db);
+        for (const id of oldAiIds) {
+          batch.delete(doc(db, 'users', firebaseUser.uid, 'tasks', id));
+        }
+        for (const t of generatedTasks) {
+          batch.set(doc(db, 'users', firebaseUser.uid, 'tasks', t.id), {
+            ownerId: firebaseUser.uid,
+            kind: t.kind,
+            dateKey: t.dateKey,
+            timeLabel: t.timeLabel,
+            title: t.title,
+            duration: t.duration,
+            durationMins: t.durationMins,
+            tag: t.tag,
+            resourceType: t.resourceType,
+            done: t.done,
+            source: t.source,
+            feedbackNote: t.feedbackNote,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/tasks`);
+      }
+    }
+
+    setView('dashboard');
+    notify(`Seçenek ${key} (${sc.title}) panoya aktarıldı!`);
+  };
+
+  const handleUpdateGeneratedPlan = async (
+    goal: string,
+    hours: number,
+    style: string,
+    constraints: string,
+    scenarios: Record<ScenarioKey, ScenarioPlan>,
+    risks: RiskItem[]
+  ) => {
+    await persistConfig({
+      ...config,
+      goal,
+      hours,
+      style,
+      constraints,
+      scenarios,
+      risks,
+    });
+  };
+
+  // Ajanda Metni
+  const buildAgendaText = () => {
+    const activePlant = BOTANICAL_SPECIES[config.activePlantIndex] || BOTANICAL_SPECIES[0];
+    const daily = tasks.filter((t) => t.kind === 'daily' && t.dateKey === selectedDateKey);
+    const weekly = tasks.filter((t) => t.kind === 'weekly');
+    const resources = tasks.filter((t) => t.kind === 'resource');
+
+    return [
+      `HEDEF: ${config.goal} (Seçenek ${config.activeScenarioKey})`,
+      `Aktif Sera Bitkisi: ${activePlant.name} (%${config.activePlantGrowth})`,
+      `Tarz: ${config.style} | Haftalık: ${config.hours} Saat | Tarih: ${selectedDateKey}`,
+      '========================================',
+      'GÜNLÜK GÖREVLER:',
+      ...daily.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.timeLabel} - ${t.title} (${t.duration})`),
+      '',
+      'HAFTALIK PLAN:',
+      ...weekly.map((t) => `${t.done ? '[x]' : '[ ]'} ${t.timeLabel}: ${t.title} (${t.duration})`),
+      '',
+      'OKUNACAK / İZLENECEKLER:',
+      ...resources.map((r) => `${r.done ? '[x]' : '[ ]'} [${r.resourceType}] ${r.title} (${r.duration})`),
+    ].join('\n');
+  };
+
+  const handleCopyAgenda = async () => {
+    try {
+      await navigator.clipboard.writeText(buildAgendaText());
+      notify('Ajanda formatındaki liste panoya kopyalandı.');
+    } catch {
+      setExportModalOpen(true);
+    }
+  };
+
+  const handleResetLocal = async () => {
+    localStorage.removeItem(LOCAL_STORAGE_KEY);
+    const initialTasks = createInitialTasks(DEFAULT_DATE_KEY);
+    setConfig(DEFAULT_ROADMAP_CONFIG);
+    setTasks(initialTasks);
+    setFeedbackHistory([]);
+    setSelectedDateKey(DEFAULT_DATE_KEY);
+    if (firebaseUser && firebaseUser.emailVerified) {
+      await persistConfig(DEFAULT_ROADMAP_CONFIG);
+    }
+    notify('Plan ve ilerleme başlangıç durumuna sıfırlandı.');
+  };
+
+  const activePlant = BOTANICAL_SPECIES[config.activePlantIndex] || BOTANICAL_SPECIES[0];
+  const stageInfo = getGrowthStageInfo(config.activePlantGrowth);
+
+  return (
+    <div className="min-h-screen bg-vanilla text-lagoon">
+      {/* Toast Bildirimleri */}
+      <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`pointer-events-auto px-4 py-3 rounded-2xl shadow-lg text-xs font-medium flex items-center gap-2 ${
+              t.isError
+                ? 'bg-rosewood text-white'
+                : 'bg-lagoon text-vanilla border border-white/10'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-blush shrink-0" />
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* E-posta Kontrol Merkezi Modalı */}
+      <EmailControlModal
+        open={emailModalOpen}
+        initialTab={emailModalTab}
+        user={userProfile}
+        activeGoal={config.goal}
+        selectedDateKey={selectedDateKey}
+        onClose={() => setEmailModalOpen(false)}
+        onGoogleSignIn={handleGoogleSignIn}
+        onSignOut={handleSignOut}
+        onAddScannedTasks={handleAddScannedTasks}
+        onNotify={notify}
+      />
+
+      {/* Ajanda Dışa Aktarma Modalı */}
+      <ExportModal
+        open={exportModalOpen}
+        exportText={buildAgendaText()}
+        onClose={() => setExportModalOpen(false)}
+        onCopy={async () => {
+          await handleCopyAgenda();
+          setExportModalOpen(false);
+        }}
+      />
+
+      {/* Mobil Üst Çubuk */}
+      <header className="lg:hidden bg-lagoon text-vanilla px-4 py-3 flex items-center justify-between sticky top-0 z-40">
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-blush text-lagoon flex items-center justify-center">
+            <Sprout className="w-5 h-5" />
+          </div>
+          <span className="font-display font-bold text-sm tracking-tight whitespace-nowrap">
+            Yol Haritam
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer"
+          aria-label="Menüyü aç"
+        >
+          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+        </button>
+      </header>
+
+      {/* ANA 3 SÜTUNLU BENTO KAPSAYICISI */}
+      <div className="max-w-[1540px] mx-auto p-3 sm:p-5 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-screen">
+        {/* SOL KENAR ÇUBUĞU */}
+        <aside
+          className={`${
+            mobileMenuOpen ? 'fixed inset-y-0 left-0 z-50 w-72 flex' : 'hidden lg:flex'
+          } lg:col-span-3 xl:col-span-2 bg-lagoon text-vanilla rounded-r-[22px] lg:rounded-[22px] p-5 flex-col justify-between lg:sticky lg:top-6 lg:h-[calc(100vh-3rem)]`}
+        >
+          <div className="space-y-5">
+            {/* Profil Kartı */}
+            <div className="flex flex-col items-center text-center pt-1 pb-4 border-b border-white/10">
+              <div className="w-14 h-14 rounded-full bg-gradient-to-tr from-blush via-vanilla to-sage p-0.5 mb-2.5">
+                <div className="w-full h-full rounded-full bg-lagoon flex items-center justify-center text-blush font-display font-extrabold text-lg">
+                  {(userProfile?.displayName || 'YH')
+                    .split(' ')
+                    .filter(Boolean)
+                    .map((n) => n[0])
+                    .join('')
+                    .slice(0, 2)
+                    .toUpperCase()}
+                </div>
+              </div>
+              <h2 className="font-display font-bold text-base text-vanilla tracking-tight">
+                {userProfile?.displayName || 'Hoş Geldin'}
+              </h2>
+              <p className="text-[11px] text-misty mt-0.5 truncate max-w-full">
+                {userProfile?.email || 'Yerel Çalışma Alanı'}
+              </p>
+              <p className="text-[11px] text-sage font-medium mt-1.5 flex items-center gap-1">
+                {firebaseUser && firebaseUser.emailVerified ? (
+                  <>
+                    <Cloud className="w-3 h-3" />
+                    <span>Doğrulanmış Bulut</span>
+                  </>
+                ) : (
+                  <>
+                    <HardDrive className="w-3 h-3" />
+                    <span>Yerel Hafıza</span>
+                  </>
+                )}
+              </p>
+            </div>
+
+            {/* Navigasyon */}
+            <nav className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setView('dashboard');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border text-xs font-display font-semibold transition cursor-pointer whitespace-nowrap ${
+                  view === 'dashboard'
+                    ? 'bg-blush/15 text-vanilla border-blush/30'
+                    : 'border-transparent text-vanilla/75 hover:bg-white/10 hover:text-vanilla'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <LayoutDashboard className="w-4 h-4 text-blush" />
+                  <span>Ana Pano</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setView('builder');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border text-xs font-display font-semibold transition cursor-pointer whitespace-nowrap ${
+                  view === 'builder'
+                    ? 'bg-blush/15 text-vanilla border-blush/30'
+                    : 'border-transparent text-vanilla/75 hover:bg-white/10 hover:text-vanilla'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Sparkles className="w-4 h-4 text-blush" />
+                  <span>Yol Haritası Oluştur</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setView('sera');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border text-xs font-display font-semibold transition cursor-pointer whitespace-nowrap ${
+                  view === 'sera'
+                    ? 'bg-blush/15 text-vanilla border-blush/30'
+                    : 'border-transparent text-vanilla/75 hover:bg-white/10 hover:text-vanilla'
+                }`}
+              >
+                <span className="flex items-center gap-3">
+                  <Flower2 className="w-4 h-4 text-sage" />
+                  <span>Sera (Herbaryum)</span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums text-sage">
+                  {config.unlockedCount}/12
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEmailModalTab('verify');
+                  setEmailModalOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer whitespace-nowrap"
+              >
+                <span className="flex items-center gap-3">
+                  <MailCheck className="w-4 h-4 text-blush" />
+                  <span>E-posta Kontrolü</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setExportModalOpen(true);
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer whitespace-nowrap"
+              >
+                <span className="flex items-center gap-3">
+                  <ClipboardList className="w-4 h-4 text-misty" />
+                  <span>Ajanda Dışa Aktar</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60" />
+              </button>
+            </nav>
+          </div>
+
+          {/* Sol Alt: Bitki Büyüme + Sıfırla */}
+          <div className="space-y-3 pt-3 border-t border-white/10">
+            <button
+              type="button"
+              onClick={() => setView('sera')}
+              className="w-full text-left bg-white/5 hover:bg-white/10 rounded-2xl p-3.5 border border-white/10 transition cursor-pointer"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[11px] font-display font-bold text-sage flex items-center gap-1.5">
+                  <Sprout className="w-3.5 h-3.5" />
+                  <span>{activePlant.name}</span>
+                </span>
+                <span className="text-[11px] font-mono tabular-nums font-bold text-blush">
+                  %{config.activePlantGrowth}
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-1.5">
+                <div
+                  style={{ width: `${config.activePlantGrowth}%` }}
+                  className="h-full rounded-full bg-gradient-to-r from-sage to-blush transition-all duration-300"
+                />
+              </div>
+              <p className="text-[10px] text-misty">{stageInfo.label}</p>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetLocal}
+              className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-rosewood/25 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer border border-white/10"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>İlerlemeyi Sıfırla</span>
+            </button>
+          </div>
+        </aside>
+
+        {/* AKTİF GÖRÜNÜM */}
+        {view === 'dashboard' && (
+          <DashboardView
+            user={userProfile}
+            config={config}
+            tasks={tasks}
+            feedbackHistory={feedbackHistory}
+            selectedDateKey={selectedDateKey}
+            onSelectDateKey={setSelectedDateKey}
+            onToggleTask={handleToggleTask}
+            onAddManualTask={handleAddManualTask}
+            onUpdateManualTask={handleUpdateManualTask}
+            onDeleteTask={handleDeleteTask}
+            onApplyAiFeedback={handleApplyAiFeedback}
+            onCopyAgenda={handleCopyAgenda}
+            onOpenBuilder={() => setView('builder')}
+            onOpenSera={() => setView('sera')}
+            onOpenEmailControl={(tab = 'verify') => {
+              setEmailModalTab(tab);
+              setEmailModalOpen(true);
+            }}
+          />
+        )}
+
+        {view === 'builder' && (
+          <BuilderView
+            config={config}
+            onApplyScenario={handleApplyScenario}
+            onUpdateGeneratedPlan={handleUpdateGeneratedPlan}
+            onBackToDashboard={() => setView('dashboard')}
+            onNotify={notify}
+          />
+        )}
+
+        {view === 'sera' && (
+          <SeraView config={config} onBackToDashboard={() => setView('dashboard')} />
+        )}
+      </div>
+    </div>
+  );
+}

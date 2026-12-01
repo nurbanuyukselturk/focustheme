@@ -1,0 +1,2622 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Akıllı Yol Haritası ve Risk Analiz Asistanı</title>
+    <!-- PWA & Masaüstü / Mobil Uygulama Olarak Yükleme Desteği -->
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Yol Haritam">
+    <meta name="theme-color" content="#2D3A47">
+    <link id="dynamic-favicon" rel="icon" type="image/png" href="">
+    <link id="dynamic-apple-icon" rel="apple-touch-icon" sizes="180x180" href="">
+    <link id="dynamic-manifest" rel="manifest" href="">
+    <script>
+        // Apple iPad/iPhone & Mac Dock için gerçek 512x512 PNG kapak ikonu üretici
+        (function() {
+            const canvas = document.createElement("canvas");
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext("2d");
+
+            // Arka plan: Midnight Lagoon (#2D3A47)
+            ctx.fillStyle = "#2D3A47";
+            ctx.fillRect(0, 0, 512, 512);
+
+            // İç çerçeve: Yumuşak Vanilla (#FFF7E6)
+            ctx.strokeStyle = "rgba(255, 247, 230, 0.16)";
+            ctx.lineWidth = 10;
+            ctx.beginPath();
+            ctx.roundRect(36, 36, 440, 440, 96);
+            ctx.stroke();
+
+            // Saksı: Rosewood (#B46A72) & Lagoon
+            ctx.fillStyle = "#B46A72";
+            ctx.beginPath();
+            ctx.moveTo(168, 330);
+            ctx.lineTo(344, 330);
+            ctx.lineTo(320, 422);
+            ctx.lineTo(192, 422);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = "#FFF7E6";
+            ctx.beginPath();
+            ctx.roundRect(152, 308, 208, 28, 14);
+            ctx.fill();
+
+            // Gövde & Yapraklar: Sage (#A8B58A)
+            ctx.strokeStyle = "#A8B58A";
+            ctx.lineWidth = 18;
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(256, 308);
+            ctx.quadraticCurveTo(246, 240, 256, 175);
+            ctx.stroke();
+
+            // Sol yaprak
+            ctx.fillStyle = "#A8B58A";
+            ctx.beginPath();
+            ctx.moveTo(254, 265);
+            ctx.quadraticCurveTo(170, 235, 178, 195);
+            ctx.quadraticCurveTo(232, 205, 254, 265);
+            ctx.fill();
+
+            // Sağ yaprak
+            ctx.beginPath();
+            ctx.moveTo(258, 242);
+            ctx.quadraticCurveTo(342, 212, 334, 172);
+            ctx.quadraticCurveTo(280, 182, 258, 242);
+            ctx.fill();
+
+            // Çiçek Taç Yaprakları: Blush (#F7C8D3) & Rosewood (#B46A72)
+            ctx.fillStyle = "#F7C8D3";
+            ctx.beginPath();
+            ctx.arc(256, 155, 62, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = "#B46A72";
+            ctx.beginPath();
+            ctx.arc(212, 168, 36, 0, Math.PI * 2);
+            ctx.arc(300, 168, 36, 0, Math.PI * 2);
+            ctx.arc(256, 118, 36, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Çiçek Merkezi: Vanilla (#FFF7E6)
+            ctx.fillStyle = "#FFF7E6";
+            ctx.beginPath();
+            ctx.arc(256, 155, 24, 0, Math.PI * 2);
+            ctx.fill();
+
+            const pngUrl = canvas.toDataURL("image/png");
+            document.getElementById("dynamic-favicon").href = pngUrl;
+            document.getElementById("dynamic-apple-icon").href = pngUrl;
+
+            const manifestObj = {
+                name: "Akıllı Yol Haritası & Sera",
+                short_name: "Yol Haritam",
+                start_url: ".",
+                display: "standalone",
+                background_color: "#FFF7E6",
+                theme_color: "#2D3A47",
+                icons: [{ src: pngUrl, sizes: "512x512", type: "image/png" }]
+            };
+            document.getElementById("dynamic-manifest").href = "data:application/manifest+json," + encodeURIComponent(JSON.stringify(manifestObj));
+        })();
+    </script>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Plus Jakarta Sans & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Firebase SDK (Auth + Firestore Bulut Senkronizasyonu) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        display: ['Plus Jakarta Sans', 'sans-serif'],
+                    },
+                    colors: {
+                        vanilla: '#FFF7E6',
+                        cardwhite: '#FFFDF9',
+                        lagoon: '#2D3A47',
+                        blush: '#F7C8D3',
+                        rosewood: '#B46A72',
+                        sage: '#A8B58A',
+                        misty: '#A9B7C6',
+                    },
+                    borderRadius: {
+                        'bento': '22px',
+                    },
+                    boxShadow: {
+                        'soft': '0 10px 30px -10px rgba(45, 58, 71, 0.08)',
+                        'card': '0 4px 20px -2px rgba(45, 58, 71, 0.05)',
+                        'drawer': '0 -12px 35px -5px rgba(45, 58, 71, 0.18)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            background-color: #FFF7E6;
+            color: #2D3A47;
+        }
+        ::-webkit-scrollbar {
+            width: 5px;
+            height: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(45, 58, 71, 0.18);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(45, 58, 71, 0.35);
+        }
+        .nav-item.active {
+            background-color: rgba(247, 200, 211, 0.16);
+            color: #FFF7E6;
+            border-color: rgba(247, 200, 211, 0.3);
+        }
+        .nav-item.active .nav-icon {
+            color: #F7C8D3;
+        }
+        .scenario-card, .plant-card {
+            transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .scenario-card:hover, .plant-card:hover {
+            transform: translateY(-3px);
+        }
+        .chart-bar {
+            transition: height 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+        @keyframes floatSlow {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-4px); }
+        }
+        .animate-float {
+            animation: floatSlow 3.4s ease-in-out infinite;
+        }
+        @keyframes pulse-soft {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.55; }
+        }
+        .animate-pulse-soft {
+            animation: pulse-soft 1.6s infinite ease-in-out;
+        }
+    </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-blush selection:text-lagoon">
+
+    <!-- Bildirim Toast Alanı -->
+    <div id="toast-container" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Hesap Girişi / Kayıt & Profil Oluşturma Modalı -->
+    <div id="welcome-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-lagoon/65 backdrop-blur-sm p-4 overflow-y-auto">
+        <div class="bg-cardwhite rounded-bento max-w-md w-full p-6 sm:p-7 shadow-2xl border border-lagoon/15 my-auto">
+            <div class="text-center mb-4">
+                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blush via-vanilla to-sage p-0.5 mx-auto mb-2.5 shadow-sm">
+                    <div class="w-full h-full rounded-2xl bg-lagoon flex items-center justify-center text-blush">
+                        <i data-lucide="sprout" class="w-7 h-7"></i>
+                    </div>
+                </div>
+                <span class="inline-block text-[10px] font-bold px-3 py-0.5 rounded-full bg-sage/35 text-lagoon mb-1.5">
+                    Bulut Senkronizasyonlu Dijital Sera
+                </span>
+                <h2 class="font-display font-extrabold text-xl text-lagoon">Hesabını Oluştur veya Giriş Yap 🌸</h2>
+                <p class="text-xs text-lagoon/65 mt-1 leading-relaxed">
+                    Hesabınla giriş yaptığında tiklerin ve serandaki bitkilerin tüm cihazlarında canlı senkronize olur.
+                </p>
+            </div>
+
+            <!-- Giriş / Kayıt Sekmeleri -->
+            <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-vanilla border border-lagoon/10 mb-4">
+                <button type="button" id="auth-tab-register" onclick="switchAuthTab('register')"
+                    class="py-2 rounded-lg text-xs font-display font-bold bg-lagoon text-vanilla transition cursor-pointer">
+                    Yeni Hesap Aç
+                </button>
+                <button type="button" id="auth-tab-login" onclick="switchAuthTab('login')"
+                    class="py-2 rounded-lg text-xs font-display font-bold text-lagoon/70 hover:text-lagoon transition cursor-pointer">
+                    Giriş Yap
+                </button>
+            </div>
+
+            <!-- Google ile Giriş Butonu -->
+            <button type="button" onclick="signInWithGoogleAccount()"
+                class="w-full py-2.5 px-4 mb-3.5 rounded-xl bg-cardwhite hover:bg-vanilla text-lagoon border border-lagoon/20 text-xs font-display font-bold flex items-center justify-center gap-2.5 shadow-2xs transition cursor-pointer">
+                <svg class="w-4 h-4" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                </svg>
+                <span>Google ile Tek Tıkla Devam Et</span>
+            </button>
+
+            <div class="relative flex py-1.5 items-center mb-3">
+                <div class="grow border-t border-lagoon/10"></div>
+                <span class="shrink mx-3 text-[10px] font-semibold text-lagoon/50 uppercase">veya e-posta ile</span>
+                <div class="grow border-t border-lagoon/10"></div>
+            </div>
+
+            <form id="onboarding-form" class="space-y-3">
+                <div id="onboard-register-fields" class="space-y-3">
+                    <div>
+                        <label class="block text-[11px] font-bold text-lagoon mb-1">Adın ve Soyadın *</label>
+                        <input type="text" id="onboard-name" placeholder="Örn: Ayşe Yılmaz"
+                            class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-[11px] font-bold text-lagoon mb-1">Bölümün / Unvanın</label>
+                            <input type="text" id="onboard-role" placeholder="Elektrik-Elektronik Müh."
+                                class="w-full px-3 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-bold text-lagoon mb-1">İlk Odak Hedefin</label>
+                            <input type="text" id="onboard-goal" placeholder="C Programlama"
+                                class="w-full px-3 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-[11px] font-bold text-lagoon mb-1">E-posta Adresin *</label>
+                    <input type="email" id="onboard-email" required placeholder="ornek@ogrenci.edu.tr"
+                        class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-lagoon mb-1">Şifren *</label>
+                    <input type="password" id="onboard-password" required minlength="6" placeholder="En az 6 karakter"
+                        class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                </div>
+
+                <div class="pt-1.5 flex flex-col gap-2">
+                    <button type="submit" id="auth-submit-btn"
+                        class="w-full py-2.5 rounded-xl bg-lagoon hover:bg-lagoon/90 text-vanilla text-xs font-display font-bold flex items-center justify-center gap-2 shadow-md transition cursor-pointer">
+                        <i data-lucide="sparkles" class="w-4 h-4 text-blush"></i>
+                        <span id="auth-submit-label">Hesap Oluştur ve Başla</span>
+                    </button>
+                    <button type="button" onclick="continueAsLocalGuest()"
+                        class="w-full py-2 rounded-xl bg-vanilla hover:bg-blush/35 text-lagoon/80 text-[11px] font-semibold transition cursor-pointer border border-lagoon/10">
+                        Hesap Açmadan Bu Cihazda Devam Et
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Ajanda Dışa Aktarma Modalı -->
+    <div id="export-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-lagoon/40 backdrop-blur-xs p-4">
+        <div class="bg-cardwhite rounded-bento max-w-lg w-full p-6 shadow-2xl border border-lagoon/10">
+            <div class="flex items-center justify-between pb-3 border-b border-lagoon/10">
+                <div class="flex items-center gap-2">
+                    <div class="w-8 h-8 rounded-xl bg-blush/60 text-lagoon flex items-center justify-center">
+                        <i data-lucide="file-check-2" class="w-4 h-4"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-display font-bold text-base text-lagoon">Ajandaya Yapıştırılabilir Liste</h3>
+                        <p class="text-[11px] text-lagoon/60">Notion, Google Keep veya fiziksel ajandana doğrudan aktar</p>
+                    </div>
+                </div>
+                <button onclick="closeExportModal()" class="p-1.5 rounded-xl hover:bg-vanilla text-lagoon/70 cursor-pointer">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="my-4">
+                <textarea id="export-textarea" readonly rows="10"
+                    class="w-full p-3.5 rounded-2xl bg-vanilla/80 border border-lagoon/15 text-xs font-mono text-lagoon leading-relaxed focus:outline-none"></textarea>
+            </div>
+            <div class="flex items-center justify-end gap-2.5">
+                <button onclick="closeExportModal()" class="px-4 py-2.5 rounded-xl bg-vanilla text-lagoon text-xs font-semibold hover:bg-lagoon/10 transition cursor-pointer">
+                    Kapat
+                </button>
+                <button onclick="copyExportText()" class="px-4 py-2.5 rounded-xl bg-lagoon text-vanilla text-xs font-display font-bold flex items-center gap-2 hover:bg-lagoon/90 transition cursor-pointer">
+                    <i data-lucide="copy" class="w-3.5 h-3.5 text-blush"></i>
+                    <span>Metni Panoya Kopyala</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- API Anahtarı Ayar Modalı -->
+    <div id="settings-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-lagoon/40 backdrop-blur-xs p-4">
+        <div class="bg-cardwhite rounded-bento max-w-md w-full p-6 shadow-2xl border border-lagoon/10">
+            <div class="flex items-center justify-between pb-3 border-b border-lagoon/10">
+                <h3 class="font-display font-bold text-base text-lagoon">Gemini API & Profil Ayarı</h3>
+                <button onclick="closeSettingsModal()" class="p-1.5 rounded-xl hover:bg-vanilla text-lagoon/70 cursor-pointer">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="space-y-3 mt-3">
+                <div>
+                    <label class="block text-[11px] font-bold text-lagoon mb-1">Kullanıcı Adı</label>
+                    <input type="text" id="settings-user-name" value="Öğrenci"
+                        class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-lagoon mb-1">Bölüm / Unvan</label>
+                    <input type="text" id="settings-user-role" value="Elektrik-Elektronik Müh. Öğrencisi"
+                        class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-bold text-lagoon mb-1">Gemini API Anahtarı (Opsiyonel)</label>
+                    <input type="password" id="custom-api-key" placeholder="AIzaSy..."
+                        class="w-full px-3.5 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood">
+                    <p class="text-[10px] text-lagoon/60 mt-1">Boş bırakıldığında yerleşik akıllı simülasyon ve ortam anahtarı otomatik çalışır.</p>
+                </div>
+                <div class="pt-2 border-t border-lagoon/10">
+                    <div class="flex items-center justify-between mb-1">
+                        <label class="block text-[11px] font-bold text-lagoon">Firebase Bulut Yapılandırması (JSON)</label>
+                        <span id="firebase-status-badge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-vanilla text-lagoon/70">Yerel Mod</span>
+                    </div>
+                    <textarea id="firebase-config-input" rows="3" placeholder='{"apiKey":"...","authDomain":"...","projectId":"..."}'
+                        class="w-full px-3 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-[11px] font-mono text-lagoon focus:outline-none focus:border-rosewood"></textarea>
+                    <p class="text-[10px] text-lagoon/60 mt-0.5">Firebase Console'dan aldığın web config JSON nesnesini yapıştırırsan tüm cihazlar canlı senkronize olur.</p>
+                </div>
+            </div>
+            <div class="mt-4 flex items-center justify-between gap-2">
+                <button type="button" id="logout-account-btn" onclick="signOutUserAccount()"
+                    class="hidden px-3.5 py-2 rounded-xl bg-rosewood/15 hover:bg-rosewood/25 text-rosewood text-xs font-display font-bold cursor-pointer">
+                    Çıkış Yap
+                </button>
+                <button onclick="saveSettings()" class="ml-auto px-4 py-2.5 rounded-xl bg-lagoon text-vanilla text-xs font-display font-bold cursor-pointer">
+                    Kaydet
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Mobil Üst Navigasyon -->
+    <header class="lg:hidden bg-lagoon text-vanilla px-4 py-3 flex items-center justify-between sticky top-0 z-40 shadow-md">
+        <div class="flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-xl bg-blush text-lagoon flex items-center justify-center font-bold">
+                <i data-lucide="sprout" class="w-5 h-5"></i>
+            </div>
+            <span class="font-display font-bold text-sm tracking-tight">Akıllı Yol Haritası</span>
+        </div>
+        <button id="mobile-menu-btn" class="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+        </button>
+    </header>
+
+    <!-- ANA UYGULAMA KAPSAYICISI (3 Sütunlu Bento Pano Düzeni) -->
+    <div class="max-w-[1540px] mx-auto p-3 sm:p-5 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-screen">
+
+        <!-- =====================================================================
+             1. SOL SÜTUN: MIDNIGHT LAGOON PROFİL, KATEGORİLER & AKTİF BİTKİ ÇUBUĞU
+             ===================================================================== -->
+        <aside id="sidebar" class="hidden lg:flex lg:col-span-3 xl:col-span-2 bg-lagoon text-vanilla rounded-bento p-5 flex-col justify-between shadow-soft sticky top-6 h-[calc(100vh-3rem)]">
+            <div class="space-y-5">
+                <!-- Profil Kartı -->
+                <div class="flex flex-col items-center text-center pt-1 pb-4 border-b border-white/10">
+                    <div class="relative mb-2.5">
+                        <div class="w-16 h-16 rounded-full bg-gradient-to-tr from-blush via-vanilla to-sage p-0.5 shadow-md">
+                            <div id="sidebar-avatar-initials" class="w-full h-full rounded-full bg-lagoon flex items-center justify-center text-blush font-display font-extrabold text-xl">
+                                🌱
+                            </div>
+                        </div>
+                        <span class="absolute -bottom-1 -right-1 px-1.5 py-0.5 rounded-full bg-sage text-lagoon font-display font-extrabold text-[9px] border-2 border-lagoon shadow-xs" id="sidebar-unlocked-badge">
+                            1/12 🌱
+                        </span>
+                    </div>
+                    <h2 id="sidebar-user-name" class="font-display font-bold text-base text-vanilla tracking-tight">Hoş Geldin</h2>
+                    <p id="sidebar-user-role" class="text-[10px] text-misty/90 mt-0.5">Kişisel Gelişim & Planlama</p>
+                    <span id="sidebar-sync-badge" class="mt-1 inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-misty">
+                        <i data-lucide="hard-drive" class="w-2.5 h-2.5"></i> Yerel Hafıza
+                    </span>
+                    <p id="sidebar-active-plant-label" class="text-[11px] text-sage font-medium mt-1 flex items-center gap-1">
+                        <i data-lucide="sprout" class="w-3 h-3"></i>
+                        <span>Zeytin Fidanı Büyüyor</span>
+                    </p>
+                </div>
+
+                <!-- Navigasyon Kategorileri -->
+                <nav class="space-y-1.5">
+                    <button type="button" onclick="switchView('dashboard')" id="nav-dashboard"
+                        class="nav-item active w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer">
+                        <span class="flex items-center gap-3">
+                            <i data-lucide="layout-dashboard" class="nav-icon w-4 h-4"></i>
+                            <span>Ana Pano</span>
+                        </span>
+                        <i data-lucide="arrow-right" class="w-3.5 h-3.5 opacity-60"></i>
+                    </button>
+
+                    <button type="button" onclick="switchView('builder')" id="nav-builder"
+                        class="nav-item w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer">
+                        <span class="flex items-center gap-3">
+                            <i data-lucide="sparkles" class="nav-icon w-4 h-4"></i>
+                            <span>Yol Haritası Oluştur</span>
+                        </span>
+                        <i data-lucide="arrow-right" class="w-3.5 h-3.5 opacity-60"></i>
+                    </button>
+
+                    <!-- YENİ KATEGORİ: SERA (HERBARYUM) -->
+                    <button type="button" onclick="switchView('sera')" id="nav-sera"
+                        class="nav-item w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer">
+                        <span class="flex items-center gap-3">
+                            <i data-lucide="flower-2" class="nav-icon w-4 h-4"></i>
+                            <span>Sera (Herbaryum)</span>
+                        </span>
+                        <span id="nav-sera-counter" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-sage/25 text-sage">
+                            1/12
+                        </span>
+                    </button>
+
+                    <button type="button" onclick="openExportModal()"
+                        class="nav-item w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer">
+                        <span class="flex items-center gap-3">
+                            <i data-lucide="clipboard-list" class="nav-icon w-4 h-4"></i>
+                            <span>Ajanda Dışa Aktar</span>
+                        </span>
+                        <i data-lucide="arrow-right" class="w-3.5 h-3.5 opacity-60"></i>
+                    </button>
+                </nav>
+            </div>
+
+            <!-- Sol Alt: Aktif Bitki Büyüme İlerleme Çubuğu & Ayarlar -->
+            <div class="space-y-3 pt-3 border-t border-white/10">
+                <div onclick="switchView('sera')" class="bg-white/5 hover:bg-white/10 rounded-2xl p-3.5 border border-white/10 transition cursor-pointer">
+                    <div class="flex items-center justify-between mb-1.5">
+                        <span class="text-[11px] font-display font-bold text-sage flex items-center gap-1.5">
+                            <i data-lucide="sprout" class="w-3.5 h-3.5"></i> Aktif Bitki Kilidi
+                        </span>
+                        <span id="sidebar-plant-pct" class="text-[11px] font-display font-extrabold text-blush">50%</span>
+                    </div>
+                    <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-1.5">
+                        <div id="sidebar-plant-bar" style="width: 50%" class="h-full rounded-full bg-gradient-to-r from-sage to-blush transition-all duration-500"></div>
+                    </div>
+                    <p id="sidebar-plant-stage" class="text-[10px] text-misty">Evre 2/4: Filizlenme • Sera için tıkla</p>
+                </div>
+                <div class="flex items-center justify-between gap-2 pt-1">
+                    <button type="button" onclick="openSettingsModal()"
+                        class="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer border border-white/10">
+                        <i data-lucide="key-round" class="w-3.5 h-3.5 text-blush"></i>
+                        <span>API Anahtarı Ayarla</span>
+                    </button>
+                    <button type="button" onclick="resetSavedProgress()" title="Tüm tikleri ve ilerlemeyi sıfırla"
+                        class="py-2 px-2.5 rounded-xl bg-white/5 hover:bg-rosewood/30 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center transition cursor-pointer border border-white/10">
+                        <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                    </button>
+                </div>
+            </div>
+        </aside>
+
+        <!-- =====================================================================
+             2. GÖRÜNÜM 1: ANA PANO (Eskizdeki Orta + Sağ Sütun)
+             ===================================================================== -->
+        <div id="view-dashboard" class="lg:col-span-9 xl:col-span-10 grid grid-cols-1 lg:grid-cols-12 gap-5">
+
+            <!-- ORTA ÇALIŞMA ALANI (Merhaba + Görevler + Ort. Çalışma Süresi Grafiği) -->
+            <main class="lg:col-span-7 xl:col-span-8 flex flex-col gap-5">
+
+                <!-- Üst Karşılama Satırı -->
+                <div class="flex flex-wrap items-center justify-between gap-3 px-1">
+                    <div>
+                        <h1 id="dashboard-greeting" class="font-display font-extrabold text-2xl sm:text-3xl text-lagoon tracking-tight">
+                            Merhaba 🌸
+                        </h1>
+                        <p class="text-xs sm:text-sm text-lagoon/70 mt-0.5">
+                            Her tamamladığın görev serandaki bitkiyi büyütür ve yeni türlerin kilidini açar.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="flex items-center gap-2 bg-cardwhite px-3.5 py-2 rounded-2xl border border-lagoon/10 shadow-card">
+                            <span class="w-2.5 h-2.5 rounded-full bg-sage"></span>
+                            <div class="text-xs">
+                                <span class="text-lagoon/60">Hedef:</span>
+                                <strong id="dashboard-active-goal" class="text-lagoon font-display ml-1">İlk Odak Hedefim</strong>
+                            </div>
+                        </div>
+                        <button type="button" onclick="switchView('builder')"
+                            class="px-3.5 py-2 rounded-2xl bg-blush/70 hover:bg-blush text-lagoon font-display font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-2xs">
+                            <i data-lucide="plus-circle" class="w-3.5 h-3.5 text-rosewood"></i>
+                            <span>Yeni Yol Haritası</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- GÖREVLER & KAYNAK AKIŞI KARTI -->
+                <section class="bg-cardwhite rounded-bento p-5 sm:p-6 shadow-card border border-lagoon/5 flex-1 flex flex-col">
+                    <div class="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-lagoon/10">
+                        <div class="flex items-center gap-2.5">
+                            <div class="w-9 h-9 rounded-2xl bg-blush/60 text-lagoon flex items-center justify-center">
+                                <i data-lucide="check-square" class="w-5 h-5"></i>
+                            </div>
+                            <div>
+                                <h2 class="font-display font-bold text-lg text-lagoon">Görevler & Kaynak Akışı</h2>
+                                <p id="tasks-progress-text" class="text-[11px] text-lagoon/60">Bugün: 2 / 4 tamamlandı</p>
+                            </div>
+                        </div>
+
+                        <!-- Tek Tıkla Ajanda Formatında Kopyala -->
+                        <button onclick="copyTasksDirectly()"
+                            class="px-3 py-2 rounded-xl bg-vanilla hover:bg-blush/50 text-lagoon border border-lagoon/15 text-xs font-display font-bold flex items-center gap-1.5 transition cursor-pointer">
+                            <i data-lucide="clipboard-copy" class="w-3.5 h-3.5 text-rosewood"></i>
+                            <span>Ajanda Formatında Kopyala</span>
+                        </button>
+                    </div>
+
+                    <!-- 3 Sekme: Günlük Görevler | Haftalık Plan | Okunacak / İzlenecekler -->
+                    <div class="flex flex-wrap items-center gap-2 my-4">
+                        <button type="button" onclick="switchTaskTab('daily')" id="tab-daily"
+                            class="task-tab active px-3.5 py-2 rounded-xl text-xs font-display font-bold transition cursor-pointer bg-lagoon text-vanilla shadow-xs">
+                            Günlük (30.11 Pzt)
+                        </button>
+                        <button type="button" onclick="switchTaskTab('weekly')" id="tab-weekly"
+                            class="task-tab px-3.5 py-2 rounded-xl text-xs font-display font-bold transition cursor-pointer bg-vanilla text-lagoon/75 hover:bg-sage/30">
+                            Haftalık (30.11 - 06.12)
+                        </button>
+                        <button type="button" onclick="switchTaskTab('resources')" id="tab-resources"
+                            class="task-tab px-3.5 py-2 rounded-xl text-xs font-display font-bold transition cursor-pointer bg-vanilla text-lagoon/75 hover:bg-misty/40 flex items-center gap-1.5">
+                            <i data-lucide="book-open-check" class="w-3.5 h-3.5 text-rosewood"></i>
+                            <span>Okunacak / İzlenecekler</span>
+                        </button>
+                    </div>
+
+                    <!-- Dinamik Görev Listesi -->
+                    <div id="dashboard-tasks-list" class="space-y-2.5 flex-1 overflow-y-auto max-h-[300px] pr-1">
+                        <!-- JS ile doldurulacak -->
+                    </div>
+                </section>
+
+                <!-- ORTALAMA ÇALIŞMA SÜRESİ GRAFİĞİ KARTI -->
+                <section class="bg-cardwhite rounded-bento p-5 sm:p-6 shadow-card border border-lagoon/5">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+                        <div>
+                            <h3 class="font-display font-bold text-base text-lagoon flex items-center gap-2">
+                                <i data-lucide="bar-chart-3" class="w-4 h-4 text-sage"></i>
+                                <span>Ortalama Çalışma Süresi Grafiği</span>
+                            </h3>
+                            <p class="text-[11px] text-lagoon/60">Görevleri tamamladıkça günlük odaklanma süren canlı güncellenir</p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button type="button" onclick="switchView('sera')" id="chart-plant-badge"
+                                class="px-3 py-1.5 rounded-xl bg-sage/30 hover:bg-sage/45 text-lagoon text-[11px] font-display font-bold flex items-center gap-1.5 transition cursor-pointer">
+                                <i data-lucide="sprout" class="w-3.5 h-3.5 text-lagoon"></i>
+                                <span>Zeytin Fidanı • %50</span>
+                            </button>
+                            <div class="flex items-center gap-3 bg-vanilla px-3.5 py-1.5 rounded-xl border border-lagoon/10">
+                                <div class="text-right">
+                                    <span class="text-[10px] text-lagoon/60 block">Haftalık Ortalama</span>
+                                    <strong id="avg-study-minutes" class="font-display font-extrabold text-sm text-lagoon">68 dk</strong>
+                                </div>
+                                <span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-sage/40 text-lagoon">+14%</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 7 Günlük Çubuk Grafik -->
+                    <div id="study-bar-chart" class="grid grid-cols-7 gap-2.5 sm:gap-4 items-end h-32 pt-4 px-2 bg-vanilla/50 rounded-2xl border border-lagoon/5">
+                        <!-- JS ile doldurulacak -->
+                    </div>
+                </section>
+            </main>
+
+            <!-- SAĞ SÜTUN: ETKİLEŞİMLİ TAKVİM + SABİT TIMELINE + AÇILIR AI REVİZE CHATBOT -->
+            <aside class="lg:col-span-5 xl:col-span-4 flex flex-col gap-5 relative">
+
+                <!-- 1. MİNİ TAKVİM KARTI -->
+                <section class="bg-cardwhite rounded-bento p-5 shadow-card border border-lagoon/5">
+                    <div class="flex items-center justify-between mb-3">
+                        <button type="button" onclick="changeCalendarMonth(-1)" class="p-1.5 rounded-xl hover:bg-vanilla text-lagoon/70 cursor-pointer">
+                            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                        </button>
+                        <div class="flex items-center gap-2">
+                            <span id="calendar-month-badge" class="px-3.5 py-1 rounded-full bg-blush/75 text-lagoon font-display font-bold text-xs">
+                                Kasım 2026
+                            </span>
+                            <button type="button" id="reset-today-btn" onclick="resetToToday()"
+                                class="hidden text-[10px] font-bold px-2 py-1 rounded-lg bg-sage/35 text-lagoon hover:bg-sage/50 transition cursor-pointer">
+                                Bugüne Dön
+                            </button>
+                        </div>
+                        <button type="button" onclick="changeCalendarMonth(1)" class="p-1.5 rounded-xl hover:bg-vanilla text-lagoon/70 cursor-pointer">
+                            <i data-lucide="chevron-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-7 text-center text-[10px] font-bold text-lagoon/50 mb-1.5">
+                        <span>PZT</span><span>SAL</span><span>ÇAR</span><span>PER</span><span>CUM</span><span>CMT</span><span>PAZ</span>
+                    </div>
+
+                    <div id="mini-calendar-grid" class="grid grid-cols-7 gap-1 text-center text-xs">
+                        <!-- JS ile doldurulacak -->
+                    </div>
+                </section>
+
+                <!-- 2. SABİT TIMELINE (ZAMAN AKIŞI) KARTI -->
+                <section class="bg-cardwhite rounded-bento p-5 shadow-card border border-lagoon/5 flex-1 flex flex-col min-h-[260px] pb-20">
+                    <div class="flex items-center justify-between pb-3 border-b border-lagoon/10">
+                        <div>
+                            <h3 id="timeline-date-title" class="font-display font-bold text-base text-lagoon">30 Kasım • Bugünün Akışı</h3>
+                            <p class="text-[11px] text-lagoon/60">Takvimden gün seçerek akışı inceleyebilirsin</p>
+                        </div>
+                        <span id="active-scenario-pill" class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-sage/35 text-lagoon">
+                            Seçenek B
+                        </span>
+                    </div>
+
+                    <div id="timeline-events-container" class="space-y-3 mt-3.5 overflow-y-auto max-h-[235px] pr-1">
+                        <!-- JS ile doldurulacak -->
+                    </div>
+                </section>
+
+                <!-- 3. SAĞ ALTTA AÇILIR AI REVİZE CHATBOT -->
+                <div class="sticky bottom-4 z-30 mt-auto">
+                    <div id="ai-chat-drawer" class="hidden mb-2.5 bg-cardwhite rounded-bento border-2 border-lagoon/15 shadow-drawer overflow-hidden flex-col">
+                        <div class="bg-lagoon text-vanilla px-4 py-3 flex items-center justify-between">
+                            <div class="flex items-center gap-2">
+                                <span class="w-2 h-2 rounded-full bg-sage animate-pulse"></span>
+                                <span class="font-display font-bold text-xs">AI Revize & Botanik Asistanı</span>
+                            </div>
+                            <button type="button" onclick="toggleAiChatDrawer(false)" class="p-1 rounded-lg hover:bg-white/10 text-vanilla/80 cursor-pointer">
+                                <i data-lucide="chevron-down" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+
+                        <div id="chat-messages-box" class="p-3.5 space-y-2.5 max-h-60 overflow-y-auto bg-vanilla/60 text-xs">
+                            <div class="bg-cardwhite border border-lagoon/10 rounded-2xl rounded-tl-sm p-3 text-lagoon leading-relaxed shadow-2xs">
+                                Merhaba! Mevcut planını koruyarak canlı revizyon yapabilirim. Örneğin:
+                                <span class="block mt-1 text-[11px] text-rosewood font-medium">"Bu hafta 2 gün aksadı, planı kurtar"</span>
+                            </div>
+                        </div>
+
+                        <div class="px-3 py-2 bg-cardwhite border-t border-lagoon/10 flex gap-1.5 overflow-x-auto">
+                            <button type="button" onclick="sendQuickRevision('Bu hafta 2 gün aksadı, planı sıkıştırarak kurtar')"
+                                class="shrink-0 text-[10px] font-semibold px-2.5 py-1 rounded-full bg-blush/50 hover:bg-blush text-lagoon transition cursor-pointer">
+                                ⏳ 2 gün aksadı, kurtar
+                            </button>
+                            <button type="button" onclick="sendQuickRevision('Görevleri biraz hafiflet, sınav haftam yaklaşıyor')"
+                                class="shrink-0 text-[10px] font-semibold px-2.5 py-1 rounded-full bg-sage/35 hover:bg-sage/60 text-lagoon transition cursor-pointer">
+                                🌿 Sınav haftası hafiflet
+                            </button>
+                        </div>
+
+                        <form id="revision-chat-form" class="p-2.5 bg-cardwhite border-t border-lagoon/10 flex items-center gap-2">
+                            <input type="text" id="revision-input" placeholder="Planı revize et veya geri dönüt al..."
+                                class="flex-1 px-3 py-2 rounded-xl bg-vanilla border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood">
+                            <button type="submit" id="revision-send-btn"
+                                class="p-2.5 rounded-xl bg-lagoon text-vanilla hover:bg-lagoon/90 transition cursor-pointer shrink-0">
+                                <i data-lucide="send" class="w-3.5 h-3.5 text-blush"></i>
+                            </button>
+                        </form>
+                    </div>
+
+                    <button type="button" onclick="toggleAiChatDrawer()"
+                        class="w-full bg-lagoon hover:bg-lagoon/95 text-vanilla px-4 py-3.5 rounded-bento shadow-soft flex items-center justify-between border border-white/10 transition cursor-pointer group">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-2xl bg-blush text-lagoon flex items-center justify-center font-display font-extrabold text-xs shadow-xs group-hover:scale-105 transition">
+                                AI
+                            </div>
+                            <div class="text-left">
+                                <span class="block font-display font-bold text-xs text-vanilla">AI Asistan • Planı Revize Et</span>
+                                <span id="ai-trigger-subtext" class="block text-[10px] text-misty">Context Retention & Botanik Notlar</span>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-xl bg-white/10 text-[11px] font-semibold text-blush flex items-center gap-1">
+                            <span>Sohbet</span>
+                            <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                        </span>
+                    </button>
+                </div>
+
+            </aside>
+        </div>
+
+        <!-- =====================================================================
+             3. GÖRÜNÜM 2: YOL HARİTASI OLUŞTUR (Tree of Thoughts + Self-Critique)
+             ===================================================================== -->
+        <div id="view-builder" class="hidden lg:col-span-9 xl:col-span-10 flex-col gap-5">
+
+            <div class="flex flex-wrap items-center justify-between gap-3 px-1">
+                <div>
+                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-blush/65 text-lagoon mb-1">
+                        <i data-lucide="sparkles" class="w-3.5 h-3.5 text-rosewood"></i> 4 Katmanlı Prompt Mimarisi
+                    </span>
+                    <h1 class="font-display font-extrabold text-2xl text-lagoon">Yeni Yol Haritası & Strateji Oluşturucu</h1>
+                </div>
+                <button type="button" onclick="switchView('dashboard')"
+                    class="px-4 py-2.5 rounded-2xl bg-cardwhite hover:bg-vanilla text-lagoon border border-lagoon/15 text-xs font-display font-bold flex items-center gap-2 transition cursor-pointer">
+                    <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                    <span>Ana Panoya Dön</span>
+                </button>
+            </div>
+
+            <!-- Parametre Formu -->
+            <section class="bg-cardwhite rounded-bento p-5 sm:p-6 shadow-card border border-lagoon/5">
+                <form id="strategy-builder-form" class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div class="md:col-span-2">
+                            <label class="block text-xs font-bold text-lagoon mb-1.5">Hedefin veya Projen Nedir?</label>
+                            <input type="text" id="builder-goal" required
+                                value=""
+                                placeholder="Örn: C Programlama, Devre Analizi veya Gömülü Sistemler"
+                                class="w-full px-4 py-3 rounded-2xl bg-vanilla/80 border border-lagoon/15 text-sm text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                        </div>
+                        <div>
+                            <div class="flex items-center justify-between mb-1.5">
+                                <label class="text-xs font-bold text-lagoon">Haftalık Süre</label>
+                                <span id="builder-hours-val" class="text-xs font-extrabold text-rosewood bg-blush/50 px-2.5 py-0.5 rounded-full">6 Saat</span>
+                            </div>
+                            <input type="range" id="builder-hours" min="2" max="25" value="6"
+                                class="w-full accent-lagoon cursor-pointer mt-2.5">
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-lagoon mb-1.5">Tercih Ettiğin Öğrenme / Çalışma Tarzı</label>
+                            <div class="grid grid-cols-3 gap-2" id="builder-style-group">
+                                <button type="button" data-style="Video İzleyerek"
+                                    class="b-style-btn px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-vanilla/70 border-lagoon/15 text-lagoon/80">
+                                    <i data-lucide="play-circle" class="w-4 h-4 text-rosewood"></i>
+                                    <span>Video</span>
+                                </button>
+                                <button type="button" data-style="Doküman / Kitap"
+                                    class="b-style-btn px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-vanilla/70 border-lagoon/15 text-lagoon/80">
+                                    <i data-lucide="book-open" class="w-4 h-4 text-lagoon"></i>
+                                    <span>Doküman</span>
+                                </button>
+                                <button type="button" data-style="Uygulama / Proje"
+                                    class="b-style-btn active px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-lagoon text-vanilla border-lagoon">
+                                    <i data-lucide="code-2" class="w-4 h-4 text-sage"></i>
+                                    <span>Uygulama</span>
+                                </button>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-lagoon mb-1.5">Kısıtların & Mevcut Seviyen</label>
+                            <input type="text" id="builder-constraints"
+                                value=""
+                                placeholder="Örn: Hafta içi akşamları 1 saat müsaitim, başlangıç seviyesindeyim..."
+                                class="w-full px-4 py-2.5 rounded-xl bg-vanilla/80 border border-lagoon/15 text-sm text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite transition">
+                        </div>
+                    </div>
+
+                    <div class="pt-2 flex flex-wrap items-center justify-between gap-3">
+                        <span class="text-xs text-lagoon/65">
+                            Sistem önce <strong>Tree of Thoughts</strong> ile 3 strateji üretecek, ardından <strong>Self-Critique</strong> ile riskleri eleyecek.
+                        </span>
+                        <button type="submit" id="builder-submit-btn"
+                            class="px-6 py-3 rounded-2xl bg-lagoon hover:bg-lagoon/90 text-vanilla font-display font-bold text-sm flex items-center gap-2.5 shadow-md transition cursor-pointer">
+                            <i data-lucide="wand-2" class="w-4 h-4 text-blush"></i>
+                            <span>3 Strateji & Risk Analizi Üret</span>
+                        </button>
+                    </div>
+                </form>
+            </section>
+
+            <!-- 3 Senaryo Kartı -->
+            <section>
+                <h2 class="font-display font-bold text-base text-lagoon mb-3 px-1 flex items-center gap-2">
+                    <i data-lucide="git-branch" class="w-4 h-4 text-rosewood"></i>
+                    <span>Tree of Thoughts — Üretilen 3 Strateji Senaryosu</span>
+                </h2>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="builder-scenarios-container">
+                    <!-- JS ile doldurulacak -->
+                </div>
+            </section>
+
+            <!-- Self-Critique Risk Analizi -->
+            <section class="bg-cardwhite rounded-bento p-5 sm:p-6 shadow-card border-2 border-rosewood/35">
+                <div class="flex items-center gap-2.5 mb-3">
+                    <div class="w-9 h-9 rounded-2xl bg-rosewood/15 text-rosewood flex items-center justify-center">
+                        <i data-lucide="shield-alert" class="w-5 h-5"></i>
+                    </div>
+                    <div>
+                        <h3 class="font-display font-bold text-base text-lagoon">Self-Critique: Risk Analizi ve Kritik Uyarılar</h3>
+                        <p class="text-xs text-lagoon/65">Yapay zeka kendi planını eleştirerek olası darboğazları ve öğrenme tuzaklarını tespit etti</p>
+                    </div>
+                </div>
+                <div id="builder-risks-container" class="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3">
+                    <!-- JS ile doldurulacak -->
+                </div>
+            </section>
+
+        </div>
+
+        <!-- =====================================================================
+             4. GÖRÜNÜM 3: SERA (HERBARYUM) — BOTANİK ÖDÜL & KİLİT KOLEKSİYONU
+             ===================================================================== -->
+        <div id="view-sera" class="hidden lg:col-span-9 xl:col-span-10 flex-col gap-5">
+
+            <!-- Üst Başlık (Manuel Büyütme Butonu Kaldırıldı - Sadece Görev Tamamlayınca Büyür) -->
+            <div class="flex flex-wrap items-center justify-between gap-3 px-1">
+                <div>
+                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-sage/35 text-lagoon mb-1">
+                        <i data-lucide="flower-2" class="w-3.5 h-3.5 text-lagoon"></i> Görev Odaklı Sıfır Suçluluk Botanik Sistemi
+                    </span>
+                    <h1 class="font-display font-extrabold text-2xl text-lagoon">Dijital Sera & Herbaryum Koleksiyonu</h1>
+                </div>
+                <div class="flex flex-wrap items-center gap-2.5">
+                    <span class="px-3.5 py-2 rounded-2xl bg-vanilla border border-lagoon/10 text-xs font-medium text-lagoon/80">
+                        🌱 Her tamamlanan görev <strong>+%25</strong> büyüme sağlar
+                    </span>
+                    <button type="button" onclick="switchView('dashboard')"
+                        class="px-4 py-2.5 rounded-2xl bg-cardwhite hover:bg-vanilla text-lagoon border border-lagoon/15 text-xs font-display font-bold flex items-center gap-2 transition cursor-pointer">
+                        <i data-lucide="arrow-left" class="w-4 h-4"></i>
+                        <span>Ana Panoya Dön</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Aktif Büyüyen Bitki Vitrini + AI Botanik Notu -->
+            <section class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                <!-- Sol: Aktif Bitki Kartı -->
+                <div id="sera-active-showcase" class="lg:col-span-7 bg-cardwhite rounded-bento p-6 shadow-card border border-lagoon/10 flex flex-col sm:flex-row items-center gap-6">
+                    <!-- JS ile doldurulacak -->
+                </div>
+
+                <!-- Sağ: Son AI Botanik Tebrik Notu & Sıfır Suçluluk Kuralı -->
+                <div class="lg:col-span-5 bg-lagoon text-vanilla rounded-bento p-6 shadow-soft flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="text-xs font-display font-bold text-blush flex items-center gap-1.5">
+                                <i data-lucide="message-square-heart" class="w-4 h-4"></i> AI Botanik Mentor Notu
+                            </span>
+                            <span class="text-[10px] px-2.5 py-0.5 rounded-full bg-white/10 text-misty">Otomatik Analiz</span>
+                        </div>
+                        <p id="sera-ai-note-text" class="text-xs sm:text-sm text-vanilla/90 leading-relaxed bg-white/5 p-4 rounded-2xl border border-white/10">
+                            "Zeytin Fidanın şu an filizlenme evresinde! C Programlama pointer bloklarında gösterdiğin istikrar köklerini güçlendiriyor. %100'e ulaştığında koleksiyonuna yeni bir nadir tür eklenecek."
+                        </p>
+                    </div>
+                    <div class="mt-4 pt-3 border-t border-white/10 flex items-start gap-2.5 text-[11px] text-misty">
+                        <i data-lucide="shield-check" class="w-4 h-4 text-sage shrink-0 mt-0.5"></i>
+                        <span><strong>Sıfır Suçluluk Kuralı:</strong> Programın aksadığında bitkilerin asla solmaz veya kurumaz; sadece büyümesi duraklatılır ve geri döndüğünde kaldığı yerden devam eder.</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- 12 Bitkilik Sera Koleksiyonu Izgarası -->
+            <section>
+                <div class="flex items-center justify-between mb-3 px-1">
+                    <h2 class="font-display font-bold text-base text-lagoon">Sera Koleksiyonu (12 Özel Botanik Türü)</h2>
+                    <span id="sera-collection-summary" class="text-xs font-semibold text-lagoon/70">1 Tür Açıldı • 11 Tür Kilitli</span>
+                </div>
+                <div id="sera-grid-container" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                    <!-- JS ile doldurulacak -->
+                </div>
+            </section>
+
+        </div>
+
+    </div>
+
+    <script>
+        // =========================================================================
+        // 2. FIREBASE BULUT YAPILANDIRMASI & UYGULAMA DURUMU (STATE)
+        // =========================================================================
+        // Kendi Firebase Web Config bilgilerini buraya doğrudan yazabilir veya Ayarlar modalından yapıştırabilirsin:
+        const DEFAULT_FIREBASE_CONFIG = null;
+
+        let firebaseAuth = null;
+        let firebaseDb = null;
+        let currentCloudUser = null;
+        let authMode = "register";
+
+        function initFirebaseIfConfigured() {
+            try {
+                let cfg = DEFAULT_FIREBASE_CONFIG;
+                const savedCfgRaw = localStorage.getItem("gemini_roadmap_firebase_config");
+                if (savedCfgRaw) {
+                    cfg = JSON.parse(savedCfgRaw);
+                }
+                if (!cfg || !cfg.apiKey || !cfg.projectId || typeof firebase === "undefined") {
+                    updateSyncStatusUI(false);
+                    return false;
+                }
+                if (!firebase.apps.length) {
+                    firebase.initializeApp(cfg);
+                }
+                firebaseAuth = firebase.auth();
+                firebaseDb = firebase.firestore();
+
+                firebaseAuth.onAuthStateChanged(async (user) => {
+                    currentCloudUser = user;
+                    if (user) {
+                        updateSyncStatusUI(true, user.email);
+                        await loadUserCloudState(user);
+                        const modal = document.getElementById("welcome-modal");
+                        modal.classList.add("hidden");
+                        modal.classList.remove("flex");
+                    } else {
+                        updateSyncStatusUI(false);
+                    }
+                });
+                return true;
+            } catch (err) {
+                console.warn("Firebase başlatılamadı, yerel mod aktif:", err);
+                updateSyncStatusUI(false);
+                return false;
+            }
+        }
+
+        function updateSyncStatusUI(isCloud, email = "") {
+            const sideBadge = document.getElementById("sidebar-sync-badge");
+            const modalBadge = document.getElementById("firebase-status-badge");
+            const logoutBtn = document.getElementById("logout-account-btn");
+            if (isCloud) {
+                if (sideBadge) {
+                    sideBadge.className = "mt-1 inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-sage/25 text-sage";
+                    sideBadge.innerHTML = `<i data-lucide="cloud-check" class="w-2.5 h-2.5"></i> Bulut Senkronize`;
+                }
+                if (modalBadge) {
+                    modalBadge.textContent = email ? `Bağlı: ${email}` : "Bulut Aktif";
+                    modalBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-sage/40 text-lagoon";
+                }
+                if (logoutBtn) logoutBtn.classList.remove("hidden");
+            } else {
+                if (sideBadge) {
+                    sideBadge.className = "mt-1 inline-flex items-center gap-1 text-[9px] font-semibold px-2 py-0.5 rounded-full bg-white/10 text-misty";
+                    sideBadge.innerHTML = `<i data-lucide="hard-drive" class="w-2.5 h-2.5"></i> Yerel Hafıza`;
+                }
+                if (modalBadge) {
+                    modalBadge.textContent = firebaseAuth ? "Giriş Bekleniyor" : "Yerel Mod";
+                    modalBadge.className = "text-[10px] font-bold px-2 py-0.5 rounded-full bg-vanilla text-lagoon/70";
+                }
+                if (logoutBtn) logoutBtn.classList.add("hidden");
+            }
+            lucide.createIcons();
+        }
+
+        function switchAuthTab(mode) {
+            authMode = mode;
+            const regTab = document.getElementById("auth-tab-register");
+            const logTab = document.getElementById("auth-tab-login");
+            const regFields = document.getElementById("onboard-register-fields");
+            const submitLabel = document.getElementById("auth-submit-label");
+
+            if (mode === "register") {
+                regTab.className = "py-2 rounded-lg text-xs font-display font-bold bg-lagoon text-vanilla transition cursor-pointer";
+                logTab.className = "py-2 rounded-lg text-xs font-display font-bold text-lagoon/70 hover:text-lagoon transition cursor-pointer";
+                regFields.classList.remove("hidden");
+                submitLabel.textContent = "Hesap Oluştur ve Başla";
+            } else {
+                logTab.className = "py-2 rounded-lg text-xs font-display font-bold bg-lagoon text-vanilla transition cursor-pointer";
+                regTab.className = "py-2 rounded-lg text-xs font-display font-bold text-lagoon/70 hover:text-lagoon transition cursor-pointer";
+                regFields.classList.add("hidden");
+                submitLabel.textContent = "Giriş Yap ve Senkronize Et";
+            }
+        }
+
+        async function signInWithGoogleAccount() {
+            if (!firebaseAuth) {
+                showToast("Google ile giriş için önce Ayarlar'dan Firebase config eklemelisin; şimdilik yerel devam edebilirsin.", true);
+                return;
+            }
+            try {
+                const provider = new firebase.auth.GoogleAuthProvider();
+                const result = await firebaseAuth.signInWithPopup(provider);
+                if (result.user && result.user.displayName) {
+                    appState.userName = result.user.displayName;
+                    localStorage.setItem("gemini_roadmap_user_name", appState.userName);
+                    updateProfileHeaderUI();
+                }
+                localStorage.setItem("gemini_roadmap_onboarded", "true");
+                showToast(`Hoş geldin ${appState.userName}! Hesabın bulutla senkronize edildi.`);
+            } catch (err) {
+                showToast("Google girişi tamamlanamadı: " + (err.message || "Hata"), true);
+            }
+        }
+
+        async function signOutUserAccount() {
+            if (firebaseAuth && currentCloudUser) {
+                await firebaseAuth.signOut();
+            }
+            localStorage.removeItem("gemini_roadmap_onboarded");
+            closeSettingsModal();
+            const modal = document.getElementById("welcome-modal");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+            showToast("Hesabından çıkış yapıldı.");
+        }
+
+        function continueAsLocalGuest() {
+            const nameVal = document.getElementById("onboard-name").value.trim();
+            const roleVal = document.getElementById("onboard-role").value.trim();
+            const goalVal = document.getElementById("onboard-goal").value.trim();
+
+            if (nameVal) {
+                appState.userName = nameVal;
+                localStorage.setItem("gemini_roadmap_user_name", nameVal);
+            }
+            if (roleVal) {
+                appState.userRole = roleVal;
+                localStorage.setItem("gemini_roadmap_user_role", roleVal);
+            }
+            if (goalVal) {
+                appState.goal = goalVal;
+                document.getElementById("builder-goal").value = goalVal;
+            }
+            localStorage.setItem("gemini_roadmap_onboarded", "true");
+            saveAppState();
+            updateProfileHeaderUI();
+            renderAllDashboardComponents();
+
+            const modal = document.getElementById("welcome-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+            switchView("builder");
+            showToast("Yerel cihaz profiliyle devam ediliyor!");
+        }
+
+        async function loadUserCloudState(user) {
+            if (!firebaseDb || !user) return;
+            try {
+                const docRef = firebaseDb.collection("roadmaps").doc(user.uid);
+                const snap = await docRef.get();
+                if (snap.exists) {
+                    const cloudData = snap.data();
+                    Object.assign(appState, cloudData);
+                    if (cloudData.userName) {
+                        appState.userName = cloudData.userName;
+                        localStorage.setItem("gemini_roadmap_user_name", cloudData.userName);
+                    }
+                    if (cloudData.userRole) {
+                        appState.userRole = cloudData.userRole;
+                        localStorage.setItem("gemini_roadmap_user_role", cloudData.userRole);
+                    }
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(cloudData));
+                    updateProfileHeaderUI();
+                    renderAllDashboardComponents();
+                    renderBuilderComponents();
+                    renderSeraComponents();
+                } else {
+                    if (user.displayName && appState.userName === "Öğrenci") {
+                        appState.userName = user.displayName;
+                    }
+                    await saveAppState();
+                }
+            } catch (e) {
+                console.warn("Bulut verisi okunamadı:", e);
+            }
+        }
+
+        // Versiyon yükseltmesi: Eski önbellekteki profil verisini temizleyip karşılama ekranını aktif eder
+        if (localStorage.getItem("gemini_roadmap_schema_ver") !== "v2_clean_onboarding") {
+            localStorage.removeItem("akilli_yol_haritasi_state_v1");
+            localStorage.removeItem("gemini_roadmap_user_name");
+            localStorage.removeItem("gemini_roadmap_user_role");
+            localStorage.removeItem("gemini_roadmap_onboarded");
+            localStorage.setItem("gemini_roadmap_schema_ver", "v2_clean_onboarding");
+        }
+
+        let runtimeApiKey = localStorage.getItem("gemini_roadmap_api_key") || "";
+
+        // 12 Özel Botanik Türü Koleksiyonu
+        const BOTANICAL_SPECIES = [
+            {
+                id: "olive",
+                name: "Zeytin Fidanı",
+                latin: "Olea europaea",
+                tier: "Başlangıç Türü",
+                meaning: "Sabır, bilgelik ve derin kök salan istikrarın simgesi.",
+                cardBg: "bg-sage/20",
+                accentHex: "#A8B58A",
+                petalHex: "#2D3A47",
+                aiUnlockNote: "Harika başlangıç! Zeytin Fidanın toprağa sağlam kök saldı ve ilk olgunluk evresine ulaştı. Şimdi seranda Okaliptüs Dalı filizlenmeye hazır!"
+            },
+            {
+                id: "eucalyptus",
+                name: "Okaliptüs Dalı",
+                latin: "Eucalyptus globulus",
+                tier: "2. Kademe Tür",
+                meaning: "Zihinsel berraklık, tazelenme ve odaklanma gücünü temsil eder.",
+                cardBg: "bg-misty/25",
+                accentHex: "#A9B7C6",
+                petalHex: "#A8B58A",
+                aiUnlockNote: "Tebrikler! Okaliptüs Dalın taze yapraklarını tamamen açtı. Zihinsel berraklığın sayesinde artık mis kokulu Lavanta tohumunun kilidi açıldı!"
+            },
+            {
+                id: "lavender",
+                name: "Lavanta",
+                latin: "Lavandula angustifolia",
+                tier: "3. Kademe Tür",
+                meaning: "Sakinlik, stres yönetimi ve düzenli çalışma ritminin sembolüdür.",
+                cardBg: "bg-blush/25",
+                accentHex: "#A8B58A",
+                petalHex: "#B46A72",
+                aiUnlockNote: "Muhteşem! Lavanta başakların mor çiçeklerle doldu. Düzenli çalışma ritmin sayesinde şimdi zarif Şakayık türünün kilidi açıldı!"
+            },
+            {
+                id: "peony",
+                name: "Şakayık",
+                latin: "Paeonia lactiflora",
+                tier: "4. Kademe Tür",
+                meaning: "Emeklerin karşılığını alma, zarafet ve üretkenlik ödülüdür.",
+                cardBg: "bg-blush/40",
+                accentHex: "#F7C8D3",
+                petalHex: "#B46A72",
+                aiUnlockNote: "Katmerli Şakayığın göz alıcı biçimde açtı! Gösterdiğin kararlılık seranda asil Beyaz Lilyum türünün kilidini açtı!"
+            },
+            {
+                id: "lily",
+                name: "Beyaz Lilyum",
+                latin: "Lilium candidum",
+                tier: "5. Kademe Tür",
+                meaning: "Yüksek konsantrasyon, saf hedefler ve disiplinli ilerleyiş.",
+                cardBg: "bg-vanilla",
+                accentHex: "#A8B58A",
+                petalHex: "#F7C8D3",
+                aiUnlockNote: "Harika gidiyorsun! Beyaz Lilyum tam çiçeklenmeye ulaştı. Şimdi seranda Mavi Ortanca filizlenmeye başlıyor!"
+            },
+            {
+                id: "hydrangea",
+                name: "Mavi Ortanca",
+                latin: "Hydrangea macrophylla",
+                tier: "6. Kademe Tür",
+                meaning: "Derin anlayış, uyum sağlama ve bilgi birikimini birleştirme.",
+                cardBg: "bg-misty/35",
+                accentHex: "#A9B7C6",
+                petalHex: "#2D3A47",
+                aiUnlockNote: "Mavi Ortancan dolgun çiçek kümeleriyle seranı süsledi! Bu başarının ardından baharın müjdecisi Kiraz Çiçeği kilidi açıldı!"
+            },
+            {
+                id: "sakura",
+                name: "Kiraz Çiçeği",
+                latin: "Prunus serrulata",
+                tier: "7. Kademe Tür",
+                meaning: "Anı değerlendirme, estetik üretim ve sürekli yenilenme.",
+                cardBg: "bg-blush/45",
+                accentHex: "#F7C8D3",
+                petalHex: "#B46A72",
+                aiUnlockNote: "Kiraz Çiçeğin tüm dallarıyla açtı! Disiplinin sayesinde milyonlarca yıllık bilgelik ağacı Ginkgo Biloba kilidi açıldı!"
+            },
+            {
+                id: "ginkgo",
+                name: "Ginkgo Biloba",
+                latin: "Ginkgo biloba",
+                tier: "8. Kademe Tür",
+                meaning: "Dayanıklılık, uzun vadeli hafıza ve sarsılmaz azim.",
+                cardBg: "bg-sage/30",
+                accentHex: "#A8B58A",
+                petalHex: "#2D3A47",
+                aiUnlockNote: "Ginkgo Biloba fidanın altın yapraklarıyla olgunlaştı! Sıradaki nadir türün: Beyaz Kamelya!"
+            },
+            {
+                id: "camellia",
+                name: "Beyaz Kamelya",
+                latin: "Camellia japonica",
+                tier: "9. Kademe Nadir Tür",
+                meaning: "Zorluklara rağmen açan çiçek; kusursuz planlama ve özveri.",
+                cardBg: "bg-cardwhite",
+                accentHex: "#F7C8D3",
+                petalHex: "#A8B58A",
+                aiUnlockNote: "Beyaz Kamelyan tam olgunluğa erişti! Koleksiyonunun en seçkin türlerinden Japon Akçaağacı artık seranda!"
+            },
+            {
+                id: "maple",
+                name: "Japon Akçaağacı",
+                latin: "Acer palmatum",
+                tier: "10. Kademe Nadir Tür",
+                meaning: "Denge, dönüşüm ve ustalık seviyesine geçiş.",
+                cardBg: "bg-blush/35",
+                accentHex: "#B46A72",
+                petalHex: "#F7C8D3",
+                aiUnlockNote: "Japon Akçaağacın kızıl yapraklarıyla görkemli bir forma ulaştı! Efsanevi Altın Orkide tohumunun kilidi açıldı!"
+            },
+            {
+                id: "orchid",
+                name: "Altın Orkide",
+                latin: "Phalaenopsis aurea",
+                tier: "11. Kademe Efsanevi Tür",
+                meaning: "Nadir başarı, derin uzmanlık ve yüksek odak ustalığı.",
+                cardBg: "bg-vanilla",
+                accentHex: "#B46A72",
+                petalHex: "#A8B58A",
+                aiUnlockNote: "İnanılmaz bir istikrar! Altın Orkiden çiçek açtı ve koleksiyonun final tacı olan Gece Yasemini kilidi açıldı!"
+            },
+            {
+                id: "jasmine",
+                name: "Gece Yasemini",
+                latin: "Cestrum nocturnum",
+                tier: "12. Kademe Ustalık Tacı",
+                meaning: "Herbaryum koleksiyonunun zirvesi; hedef odaklı yaşam ustalığı.",
+                cardBg: "bg-sage/35",
+                accentHex: "#A8B58A",
+                petalHex: "#F7C8D3",
+                aiUnlockNote: "Tebrikler! Dijital Serandaki 12 botanik türünün tamamını başarıyla büyüttün ve Herbaryum Ustalığı unvanını kazandın!"
+            }
+        ];
+
+        let appState = {
+            userName: localStorage.getItem("gemini_roadmap_user_name") || "Öğrenci",
+            userRole: localStorage.getItem("gemini_roadmap_user_role") || "Kişisel Gelişim & Planlama",
+            currentView: "dashboard",
+            activeTaskTab: "daily",
+            calendarYear: 2026,
+            calendarMonth: 11, // 0-indexed: 11 = Aralık
+            selectedMonth: 11,
+            selectedDay: 1,
+            isChatOpen: false,
+            goal: "İlk Odak Hedefim",
+            hours: 6,
+            style: "Uygulama / Proje",
+            constraints: "Hafta içi akşamları 1 saat müsaitim.",
+            activeScenarioKey: "B",
+            // Botanik Sera Durumu
+            activePlantIndex: 0, // 0: Zeytin Fidanı
+            activePlantGrowth: 0, // %0 - %100
+            unlockedCount: 1,
+            awardedTaskIds: [], // Puan verilmiş görevlerin benzersiz kimlikleri
+            latestBotanicalNote: "Hoş geldin! Zeytin Fidanın seranda toprağa ekildi. Tamamladığın her görevle fidanını büyütüp yeni türlerin kilidini açabilirsin.",
+            dailyTasks: [
+                { id: "d-init-1", time: "Odak 1", title: "Hedefim için ilk çalışma bloğunu tamamla", duration: "45 dk", done: false },
+                { id: "d-init-2", time: "Odak 2", title: "Temel kavramları not al ve özet çıkar", duration: "30 dk", done: false },
+                { id: "d-init-3", time: "Pratik", title: "Uygulama / alıştırma pratiği yap", duration: "40 dk", done: false }
+            ],
+            dailyTasksByDay: {},
+            weeklyTasks: [
+                { id: "w-init-1", week: "1. Hafta", title: "Yol haritası oluştur ve kaynaklarını belirle", duration: "3 Saat", done: false },
+                { id: "w-init-2", week: "2. Hafta", title: "Temel pratikleri tamamla", duration: "4 Saat", done: false }
+            ],
+            resources: [
+                { id: "r-init-1", type: "Doküman", title: "Başlangıç Rehberi & Kaynak Listesi", duration: "30 dk", tag: "Okuma", done: false },
+                { id: "r-init-2", type: "Uygulama", title: "İlk Uygulama Alıştırması", duration: "45 dk", tag: "Pratik", done: false }
+            ],
+            timelineByDay: {},
+            weeklyChartMinutes: [
+                { day: "Pzt", mins: 45, active: false },
+                { day: "Sal", mins: 60, active: true },
+                { day: "Çar", mins: 30, active: false },
+                { day: "Per", mins: 50, active: false },
+                { day: "Cum", mins: 40, active: false },
+                { day: "Cmt", mins: 30, active: false },
+                { day: "Paz", mins: 55, active: false }
+            ],
+            scenarios: {
+                A: {
+                    title: "Hızlı & Yoğun (Sprint)",
+                    duration: "2 Hafta",
+                    pace: "Yüksek Tempo • Günde 90 dk",
+                    desc: "Temel teoriyi hızlı geçip doğrudan uygulama alıştırmalarıyla 14 günde sonuca ulaştıran yoğun sprint planı.",
+                    dailyTasks: [
+                        { time: "18:30", title: "Temel kavramlar ve hızlı uygulama pratiği", duration: "60 dk" },
+                        { time: "20:00", title: "Orta seviye problem çözümü ve kod/analiz alıştırması", duration: "45 dk" },
+                        { time: "21:00", title: "Mini proje modülü geliştirme", duration: "45 dk" }
+                    ],
+                    weeklyTasks: [
+                        { week: "1. Hafta", title: "Tüm temel yapıların ve ana konuların hızlı tamamlanması", duration: "9 Saat" },
+                        { week: "2. Hafta", title: "İleri pratikler ve bitirme projesi teslimi", duration: "9 Saat" }
+                    ],
+                    resources: [
+                        { type: "Uygulama", title: "Yoğun Uygulama ve Problem Çözüm Seti", duration: "60 dk", tag: "Pratik" },
+                        { type: "Doküman", title: "Hızlı Başvuru ve Özet Kavram Kartı", duration: "25 dk", tag: "Okuma" }
+                    ]
+                },
+                B: {
+                    title: "Dengeli & Sürdürülebilir",
+                    duration: "4 Hafta",
+                    pace: "Dengeli Tempo • Günde 45-60 dk",
+                    desc: "Ders/sınav temposunu bozmadan her gün 45-60 dakikalık odak bloklarıyla ilerleyen en ideal rota.",
+                    dailyTasks: [
+                        { time: "09:30", title: "Konu anlatımı & temel mantık okuması", duration: "45 dk" },
+                        { time: "14:00", title: "Kavram pekiştirme: 3 temel uygulama alıştırması", duration: "40 dk" },
+                        { time: "19:30", title: "Günün pratiği ve özet not çıkarma", duration: "50 dk" }
+                    ],
+                    weeklyTasks: [
+                        { week: "1. Hafta", title: "Temel kavramlar, kurulum ve giriş pratikleri", duration: "4.5 Saat" },
+                        { week: "2. Hafta", title: "Orta düzey uygulamalar ve problem çözümü", duration: "6 Saat" },
+                        { week: "3. Hafta", title: "Proje mimarisi ve modüler geliştirme", duration: "6.5 Saat" },
+                        { week: "4. Hafta", title: "Test, hata ayıklama ve final projesi teslimi", duration: "5 Saat" }
+                    ],
+                    resources: [
+                        { type: "Doküman", title: "Adım Adım Görsel Kavram Rehberi", duration: "30 dk", tag: "Okuma" },
+                        { type: "Video", title: "Temel Mantık & Uygulama Ders Özeti", duration: "45 dk", tag: "İzleme" },
+                        { type: "Uygulama", title: "5 Adımlı Pratik Alıştırma Paketi", duration: "60 dk", tag: "Pratik" }
+                    ]
+                },
+                C: {
+                    title: "Esnek & Düşük Riskli",
+                    duration: "6 Hafta",
+                    pace: "Esnek Tempo • Tampon Günlü",
+                    desc: "Vize haftaları ve yoğun günler için her hafta 2 gün boş tampon bırakan stres seviyesi düşük plan.",
+                    dailyTasks: [
+                        { time: "19:00", title: "Tek bir ana kavramı örnek üzerinde inceleme", duration: "30 dk" },
+                        { time: "20:00", title: "Kısa uygulama denemesi ve kontrol", duration: "25 dk" }
+                    ],
+                    weeklyTasks: [
+                        { week: "1-2. Hafta", title: "Temel kavramlar ve giriş pratikleri (Tampon günlü)", duration: "3.5 Saat" },
+                        { week: "3-4. Hafta", title: "SINAV TAMPONU: Hafif tekrar ve temel uygulamalar", duration: "4 Saat" },
+                        { week: "5-6. Hafta", title: "Proje tamamlama ve genel tekrar", duration: "4.5 Saat" }
+                    ],
+                    resources: [
+                        { type: "Video", title: "Görsel Anlatımlı Kısa Özet Videosu (15 dk)", duration: "15 dk", tag: "İzleme" },
+                        { type: "Doküman", title: "Adım Adım Başlangıç Ders Notları", duration: "25 dk", tag: "Okuma" }
+                    ]
+                }
+            },
+            risks: [
+                {
+                    title: "2. ve 3. Haftada Soyut Kavramlarda Tıkanma Riski",
+                    detail: "Teoriden pratiğe geçiş aşamasında erteleme sık görülür. Soyut kalmaması için her okumanın arkasına 30 dakikalık küçük uygulama bloğu eklendi."
+                },
+                {
+                    title: "Sınav Haftası Çakışma Riski",
+                    detail: "Yoğun haftalarda uzun blokları kaçırmak motivasyon kaybı yaratabilir; aksama durumunda sağ alttaki AI Chatbot ile tek tıkla sıkıştırma yapabilirsin."
+                }
+            ]
+        };
+
+        // =========================================================================
+        // 3. KALICI HAFIZA (LOCALSTORAGE + CLOUD FIRESTORE), BAŞLATMA VE GÖRÜNÜM GEÇİŞLERİ
+        // =========================================================================
+        const STORAGE_KEY = "akilli_yol_haritasi_state_v1";
+
+        function saveAppState() {
+            const payload = {
+                userName: appState.userName,
+                userRole: appState.userRole,
+                goal: appState.goal,
+                hours: appState.hours,
+                style: appState.style,
+                constraints: appState.constraints,
+                activeScenarioKey: appState.activeScenarioKey,
+                activePlantIndex: appState.activePlantIndex,
+                activePlantGrowth: appState.activePlantGrowth,
+                unlockedCount: appState.unlockedCount,
+                awardedTaskIds: appState.awardedTaskIds,
+                latestBotanicalNote: appState.latestBotanicalNote,
+                dailyTasks: appState.dailyTasks,
+                dailyTasksByDay: appState.dailyTasksByDay,
+                weeklyTasks: appState.weeklyTasks,
+                resources: appState.resources,
+                timelineByDay: appState.timelineByDay,
+                weeklyChartMinutes: appState.weeklyChartMinutes,
+                scenarios: appState.scenarios,
+                risks: appState.risks
+            };
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+            } catch (e) {}
+
+            if (firebaseDb && currentCloudUser) {
+                firebaseDb.collection("roadmaps").doc(currentCloudUser.uid).set(payload, { merge: true }).catch(() => {});
+            }
+        }
+
+        function loadSavedAppState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (!raw) return;
+                const saved = JSON.parse(raw);
+                Object.assign(appState, saved);
+                if (!Array.isArray(appState.awardedTaskIds)) {
+                    appState.awardedTaskIds = [];
+                }
+            } catch (e) {}
+        }
+
+        function resetSavedProgress() {
+            localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem("gemini_roadmap_onboarded");
+            showToast("Kayıtlı ilerleme ve profil sıfırlandı, sayfa yenileniyor...");
+            setTimeout(() => location.reload(), 600);
+        }
+
+        function updateProfileHeaderUI() {
+            document.getElementById("sidebar-user-name").textContent = appState.userName;
+            document.getElementById("sidebar-user-role").textContent = appState.userRole;
+            const initials = appState.userName.split(" ").filter(Boolean).map(n => n[0]).join("").slice(0, 2).toUpperCase();
+            document.getElementById("sidebar-avatar-initials").textContent = initials || "🌱";
+        }
+
+        function checkFirstTimeOnboarding() {
+            const isOnboarded = localStorage.getItem("gemini_roadmap_onboarded");
+            if (!isOnboarded) {
+                const modal = document.getElementById("welcome-modal");
+                modal.classList.remove("hidden");
+                modal.classList.add("flex");
+            }
+        }
+
+        document.addEventListener("DOMContentLoaded", () => {
+            loadSavedAppState();
+            updateProfileHeaderUI();
+            document.getElementById("custom-api-key").value = runtimeApiKey;
+            const savedFb = localStorage.getItem("gemini_roadmap_firebase_config");
+            if (savedFb) document.getElementById("firebase-config-input").value = savedFb;
+
+            initFirebaseIfConfigured();
+
+            lucide.createIcons();
+            updateSidebarBotanicalUI();
+            renderAllDashboardComponents();
+            renderBuilderComponents();
+            renderSeraComponents();
+            setupListeners();
+            checkFirstTimeOnboarding();
+        });
+
+        function setupListeners() {
+            const onboardForm = document.getElementById("onboarding-form");
+            if (onboardForm) {
+                onboardForm.addEventListener("submit", async (e) => {
+                    e.preventDefault();
+                    const emailVal = document.getElementById("onboard-email").value.trim();
+                    const passVal = document.getElementById("onboard-password").value;
+                    const nameVal = document.getElementById("onboard-name").value.trim();
+                    const roleVal = document.getElementById("onboard-role").value.trim();
+                    const goalVal = document.getElementById("onboard-goal").value.trim();
+
+                    if (authMode === "register" && !nameVal) {
+                        showToast("Lütfen adını ve soyadını gir.", true);
+                        return;
+                    }
+
+                    // Firebase yapılandırılmışsa gerçek e-posta/şifre hesabı oluştur veya giriş yap
+                    if (firebaseAuth) {
+                        const btn = document.getElementById("auth-submit-btn");
+                        btn.disabled = true;
+                        try {
+                            if (authMode === "login") {
+                                await firebaseAuth.signInWithEmailAndPassword(emailVal, passVal);
+                                localStorage.setItem("gemini_roadmap_onboarded", "true");
+                                showToast("Giriş başarılı! Bulut verilerin yükleniyor...");
+                                return;
+                            } else {
+                                const cred = await firebaseAuth.createUserWithEmailAndPassword(emailVal, passVal);
+                                if (cred.user) {
+                                    await cred.user.updateProfile({ displayName: nameVal });
+                                    currentCloudUser = cred.user;
+                                }
+                            }
+                        } catch (authErr) {
+                            btn.disabled = false;
+                            showToast("Hesap işlemi hatası: " + (authErr.message || "Bilgileri kontrol et"), true);
+                            return;
+                        }
+                        btn.disabled = false;
+                    } else if (authMode === "login") {
+                        showToast("Bulut girişi için önce Ayarlar'dan Firebase config eklemelisin veya 'Yeni Hesap Aç' ile başlayabilirsin.", true);
+                        return;
+                    }
+
+                    appState.userName = nameVal || emailVal.split("@")[0];
+                    appState.userRole = roleVal || "Kişisel Gelişim & Planlama";
+                    localStorage.setItem("gemini_roadmap_user_name", appState.userName);
+                    localStorage.setItem("gemini_roadmap_user_role", appState.userRole);
+                    localStorage.setItem("gemini_roadmap_onboarded", "true");
+
+                    // Yeni kullanıcı için sıfırdan temiz bir sera ve kendi hedefiyle başlangıç
+                    appState.activePlantIndex = 0;
+                    appState.activePlantGrowth = 0;
+                    appState.unlockedCount = 1;
+                    appState.awardedTaskIds = [];
+                    appState.latestBotanicalNote = `Hoş geldin ${appState.userName.split(" ")[0]}! Zeytin Fidanın seranda toprağa ekildi. Tamamladığın her görevle fidanını büyütüp yeni türlerin kilidini açabilirsin.`;
+
+                    if (goalVal) {
+                        appState.goal = goalVal;
+                        document.getElementById("builder-goal").value = goalVal;
+                        appState.dailyTasks = [
+                            { id: "custom-1", time: "Odak 1", title: `${goalVal}: Temel kavramlar & başlangıç planı`, duration: "45 dk", done: false },
+                            { id: "custom-2", time: "Odak 2", title: `${goalVal}: İlk uygulama / alıştırma bloğu`, duration: "50 dk", done: false },
+                            { id: "custom-3", time: "Tekrar", title: "Günün kısa özet notlarını çıkar", duration: "20 dk", done: false }
+                        ];
+                        appState.weeklyTasks = [
+                            { id: "w-custom-1", week: "1. Adım", title: `${goalVal} için yol haritası ve kaynak seçimi`, duration: "3 Saat", done: false },
+                            { id: "w-custom-2", week: "2. Adım", title: "Temel pratiklerin tamamlanması", duration: "4 Saat", done: false }
+                        ];
+                    }
+
+                    saveAppState();
+                    updateProfileHeaderUI();
+                    renderAllDashboardComponents();
+                    renderSeraComponents();
+
+                    const modal = document.getElementById("welcome-modal");
+                    modal.classList.add("hidden");
+                    modal.classList.remove("flex");
+
+                    switchView("builder");
+                    showToast(`Hoş geldin ${appState.userName}! Şimdi detayları seçip yol haritanı oluşturabilirsin.`);
+                });
+            }
+
+            const mobileBtn = document.getElementById("mobile-menu-btn");
+            const sidebar = document.getElementById("sidebar");
+            if (mobileBtn) {
+                mobileBtn.addEventListener("click", () => {
+                    sidebar.classList.toggle("hidden");
+                    sidebar.classList.toggle("fixed");
+                    sidebar.classList.toggle("inset-y-0");
+                    sidebar.classList.toggle("left-0");
+                    sidebar.classList.toggle("z-50");
+                    sidebar.classList.toggle("w-72");
+                });
+            }
+
+            const bHours = document.getElementById("builder-hours");
+            const bHoursVal = document.getElementById("builder-hours-val");
+            bHours.addEventListener("input", (e) => {
+                bHoursVal.textContent = `${e.target.value} Saat`;
+            });
+
+            document.querySelectorAll(".b-style-btn").forEach(btn => {
+                btn.addEventListener("click", () => {
+                    appState.style = btn.dataset.style;
+                    document.querySelectorAll(".b-style-btn").forEach(b => {
+                        if (b.dataset.style === appState.style) {
+                            b.className = "b-style-btn active px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-lagoon text-vanilla border-lagoon";
+                        } else {
+                            b.className = "b-style-btn px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer bg-vanilla/70 border-lagoon/15 text-lagoon/80";
+                        }
+                    });
+                });
+            });
+
+            document.getElementById("strategy-builder-form").addEventListener("submit", async (e) => {
+                e.preventDefault();
+                await generateStrategiesWithGemini();
+            });
+
+            document.getElementById("revision-chat-form").addEventListener("submit", async (e) => {
+                e.preventDefault();
+                const input = document.getElementById("revision-input");
+                const msg = input.value.trim();
+                if (!msg) return;
+                input.value = "";
+                await handleLiveRevisionChat(msg);
+            });
+        }
+
+        function switchView(viewName) {
+            appState.currentView = viewName;
+            const views = {
+                dashboard: document.getElementById("view-dashboard"),
+                builder: document.getElementById("view-builder"),
+                sera: document.getElementById("view-sera")
+            };
+            const navs = {
+                dashboard: document.getElementById("nav-dashboard"),
+                builder: document.getElementById("nav-builder"),
+                sera: document.getElementById("nav-sera")
+            };
+
+            Object.entries(views).forEach(([key, el]) => {
+                if (key === viewName) {
+                    el.classList.remove("hidden");
+                    el.classList.add(key === "dashboard" ? "grid" : "flex");
+                } else {
+                    el.classList.add("hidden");
+                    el.classList.remove("grid", "flex");
+                }
+            });
+
+            Object.entries(navs).forEach(([key, el]) => {
+                if (key === viewName) el.classList.add("active");
+                else el.classList.remove("active");
+            });
+
+            if (viewName === "dashboard") renderAllDashboardComponents();
+            if (viewName === "builder") renderBuilderComponents();
+            if (viewName === "sera") renderSeraComponents();
+            lucide.createIcons();
+        }
+
+        // =========================================================================
+        // 4. BOTANİK BÜYÜME, SERA KOLEKSİYONU & AI TEBRİK NOTU MOTORU
+        // =========================================================================
+        function getGrowthStageInfo(pct) {
+            if (pct < 25) return { stage: 1, label: "Evre 1/4: Tohum" };
+            if (pct < 60) return { stage: 2, label: "Evre 2/4: Filizlenme" };
+            if (pct < 95) return { stage: 3, label: "Evre 3/4: Yapraklı Dal" };
+            return { stage: 4, label: "Evre 4/4: Tam Çiçeklenme" };
+        }
+
+        function advancePlantGrowth(percentGain) {
+            const currentPlant = BOTANICAL_SPECIES[appState.activePlantIndex];
+            if (!currentPlant) return;
+
+            appState.activePlantGrowth = Math.max(0, appState.activePlantGrowth + percentGain);
+
+            if (appState.activePlantGrowth >= 100) {
+                const completedPlant = currentPlant;
+                const nextIndex = Math.min(BOTANICAL_SPECIES.length - 1, appState.activePlantIndex + 1);
+                const unlockedNew = nextIndex > appState.activePlantIndex;
+
+                appState.activePlantIndex = nextIndex;
+                appState.unlockedCount = Math.max(appState.unlockedCount, nextIndex + 1);
+                appState.activePlantGrowth = unlockedNew ? 0 : 100;
+
+                const nextPlant = BOTANICAL_SPECIES[nextIndex];
+                const noteText = completedPlant.aiUnlockNote;
+                appState.latestBotanicalNote = noteText;
+
+                triggerAIBotanicalCelebration(completedPlant, nextPlant, unlockedNew, noteText);
+                showToast(`🌸 ${completedPlant.name} olgunlaştı! Yeni kilit açıldı: ${nextPlant.name}`);
+            }
+
+            updateSidebarBotanicalUI();
+            saveAppState();
+            if (appState.currentView === "sera") renderSeraComponents();
+        }
+
+        function triggerAIBotanicalCelebration(completedPlant, nextPlant, unlockedNew, noteText) {
+            const box = document.getElementById("chat-messages-box");
+            const div = document.createElement("div");
+            div.className = "mr-2 bg-gradient-to-br from-blush/50 to-sage/40 border border-rosewood/30 text-lagoon rounded-2xl p-3 text-xs leading-relaxed shadow-xs";
+            div.innerHTML = `
+                <div class="flex items-center gap-1.5 font-display font-extrabold text-[11px] text-rosewood mb-1">
+                    <span>🌿 AI Botanik Tebrik Notu</span>
+                </div>
+                <p class="mb-1.5">${escapeHtml(noteText)}</p>
+                ${unlockedNew ? `<span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-lagoon text-vanilla">Yeni Kilit: ${escapeHtml(nextPlant.name)}</span>` : ''}
+            `;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+
+            document.getElementById("ai-trigger-subtext").textContent = `🌸 Yeni bitki kilidi açıldı: ${nextPlant.name}! Notu oku`;
+            if (appState.currentView === "dashboard") {
+                toggleAiChatDrawer(true);
+            }
+        }
+
+        function updateSidebarBotanicalUI() {
+            const activePlant = BOTANICAL_SPECIES[appState.activePlantIndex];
+            const stageInfo = getGrowthStageInfo(appState.activePlantGrowth);
+
+            document.getElementById("sidebar-unlocked-badge").textContent = `${appState.unlockedCount}/${BOTANICAL_SPECIES.length} 🌱`;
+            document.getElementById("nav-sera-counter").textContent = `${appState.unlockedCount}/${BOTANICAL_SPECIES.length}`;
+            document.getElementById("sidebar-active-plant-label").innerHTML = `
+                <i data-lucide="sprout" class="w-3 h-3"></i>
+                <span>${escapeHtml(activePlant.name)} Büyüyor</span>
+            `;
+            document.getElementById("sidebar-plant-pct").textContent = `%${appState.activePlantGrowth}`;
+            document.getElementById("sidebar-plant-bar").style.width = `${appState.activePlantGrowth}%`;
+            document.getElementById("sidebar-plant-stage").textContent = `${stageInfo.label} • Sera için tıkla`;
+
+            const chartPlantBadge = document.getElementById("chart-plant-badge");
+            if (chartPlantBadge) {
+                chartPlantBadge.innerHTML = `
+                    <i data-lucide="sprout" class="w-3.5 h-3.5 text-lagoon"></i>
+                    <span>${escapeHtml(activePlant.name)} • %${appState.activePlantGrowth}</span>
+                `;
+            }
+        }
+
+        function renderBotanicalSVG(plant, growthPct, sizeClass = "w-24 h-24") {
+            const stage = getGrowthStageInfo(growthPct).stage;
+            const c1 = plant.accentHex;
+            const c2 = plant.petalHex;
+
+            if (stage === 1) {
+                return `
+                <svg viewBox="0 0 100 100" class="${sizeClass}">
+                    <path d="M28 65 H72 L66 88 H34 Z" fill="#B46A72" opacity="0.85"/>
+                    <rect x="24" y="60" width="52" height="7" rx="3.5" fill="#2D3A47"/>
+                    <ellipse cx="50" cy="56" rx="14" ry="5" fill="#A8B58A"/>
+                    <circle cx="50" cy="50" r="5" fill="${c2}"/>
+                </svg>`;
+            }
+            if (stage === 2) {
+                return `
+                <svg viewBox="0 0 100 100" class="${sizeClass}">
+                    <path d="M28 65 H72 L66 88 H34 Z" fill="#B46A72" opacity="0.85"/>
+                    <rect x="24" y="60" width="52" height="7" rx="3.5" fill="#2D3A47"/>
+                    <path d="M50 60 Q48 45 50 35" stroke="#2D3A47" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+                    <path d="M50 46 Q35 38 36 30 Q47 32 50 46 Z" fill="${c1}"/>
+                    <path d="M50 42 Q65 34 64 26 Q53 28 50 42 Z" fill="${c2}"/>
+                </svg>`;
+            }
+            if (stage === 3) {
+                return `
+                <svg viewBox="0 0 100 100" class="${sizeClass}">
+                    <path d="M28 65 H72 L66 88 H34 Z" fill="#B46A72" opacity="0.85"/>
+                    <rect x="24" y="60" width="52" height="7" rx="3.5" fill="#2D3A47"/>
+                    <path d="M50 60 Q46 40 50 22" stroke="#2D3A47" stroke-width="4" stroke-linecap="round" fill="none"/>
+                    <path d="M50 50 Q30 42 32 32 Q46 34 50 50 Z" fill="${c1}"/>
+                    <path d="M50 44 Q70 36 68 26 Q54 28 50 44 Z" fill="${c1}"/>
+                    <path d="M50 34 Q34 22 38 14 Q48 18 50 34 Z" fill="${c2}"/>
+                    <circle cx="50" cy="20" r="6" fill="${c2}"/>
+                </svg>`;
+            }
+            return `
+            <svg viewBox="0 0 100 100" class="${sizeClass}">
+                <path d="M28 67 H72 L66 90 H34 Z" fill="#B46A72"/>
+                <rect x="24" y="62" width="52" height="7" rx="3.5" fill="#2D3A47"/>
+                <path d="M50 62 Q47 42 50 24" stroke="#2D3A47" stroke-width="4" stroke-linecap="round" fill="none"/>
+                <path d="M50 52 Q28 45 30 34 Q45 36 50 52 Z" fill="#A8B58A"/>
+                <path d="M50 46 Q72 39 70 28 Q55 30 50 46 Z" fill="#A8B58A"/>
+                <circle cx="50" cy="22" r="14" fill="${c1}" opacity="0.9"/>
+                <circle cx="40" cy="26" r="8" fill="${c2}" opacity="0.85"/>
+                <circle cx="60" cy="26" r="8" fill="${c2}" opacity="0.85"/>
+                <circle cx="50" cy="14" r="8" fill="${c2}" opacity="0.85"/>
+                <circle cx="50" cy="22" r="5" fill="#FFF7E6"/>
+            </svg>`;
+        }
+
+        function renderSeraComponents() {
+            const activePlant = BOTANICAL_SPECIES[appState.activePlantIndex];
+            const stageInfo = getGrowthStageInfo(appState.activePlantGrowth);
+
+            const showcase = document.getElementById("sera-active-showcase");
+            showcase.innerHTML = `
+                <div class="w-32 h-32 rounded-3xl ${activePlant.cardBg} border border-lagoon/10 flex items-center justify-center shrink-0 animate-float">
+                    ${renderBotanicalSVG(activePlant, appState.activePlantGrowth, "w-24 h-24")}
+                </div>
+                <div class="flex-1 w-full">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                        <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-vanilla text-lagoon border border-lagoon/10">
+                            ${escapeHtml(activePlant.tier)}
+                        </span>
+                        <span class="text-xs font-display font-extrabold text-rosewood">%${appState.activePlantGrowth} Büyüme</span>
+                    </div>
+                    <h2 class="font-display font-extrabold text-xl text-lagoon">${escapeHtml(activePlant.name)}</h2>
+                    <p class="text-[11px] italic text-lagoon/60 mb-2">${escapeHtml(activePlant.latin)} • ${stageInfo.label}</p>
+                    <p class="text-xs text-lagoon/80 leading-relaxed mb-3">${escapeHtml(activePlant.meaning)}</p>
+                    <div class="w-full h-2.5 rounded-full bg-vanilla border border-lagoon/10 overflow-hidden">
+                        <div style="width: ${appState.activePlantGrowth}%" class="h-full rounded-full bg-gradient-to-r from-sage via-blush to-rosewood transition-all duration-500"></div>
+                    </div>
+                </div>
+            `;
+
+            document.getElementById("sera-ai-note-text").textContent = `"${appState.latestBotanicalNote}"`;
+            const lockedCount = BOTANICAL_SPECIES.length - appState.unlockedCount;
+            document.getElementById("sera-collection-summary").textContent = `${appState.unlockedCount} Tür Açıldı • ${lockedCount} Tür Kilitli`;
+
+            const grid = document.getElementById("sera-grid-container");
+            grid.innerHTML = BOTANICAL_SPECIES.map((plant, idx) => {
+                const isUnlocked = idx < appState.unlockedCount;
+                const isCurrent = idx === appState.activePlantIndex;
+                const displayGrowth = isCurrent ? appState.activePlantGrowth : (isUnlocked ? 100 : 0);
+
+                return `
+                <div class="plant-card rounded-bento p-5 border flex flex-col justify-between ${
+                    isUnlocked
+                        ? `${plant.cardBg} border-lagoon/15 shadow-card`
+                        : "bg-cardwhite/70 border-dashed border-lagoon/20 opacity-80"
+                }">
+                    <div>
+                        <div class="flex items-center justify-between mb-3">
+                            <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                                isCurrent
+                                    ? "bg-lagoon text-vanilla"
+                                    : isUnlocked
+                                        ? "bg-cardwhite/80 text-lagoon"
+                                        : "bg-vanilla text-lagoon/60"
+                            }">
+                                ${isCurrent ? "Aktif Büyüyor" : isUnlocked ? "Kilidi Açıldı ✓" : "Kilitli Tür"}
+                            </span>
+                            ${isUnlocked
+                                ? `<i data-lucide="sparkles" class="w-4 h-4 text-rosewood"></i>`
+                                : `<i data-lucide="lock" class="w-4 h-4 text-lagoon/40"></i>`
+                            }
+                        </div>
+
+                        <div class="w-24 h-24 mx-auto my-2 rounded-2xl bg-cardwhite/70 flex items-center justify-center">
+                            ${isUnlocked
+                                ? renderBotanicalSVG(plant, displayGrowth, "w-20 h-20")
+                                : `<div class="text-center text-lagoon/35"><i data-lucide="sprout" class="w-9 h-9 mx-auto mb-1"></i><span class="text-[9px] font-bold block">TOHUM</span></div>`
+                            }
+                        </div>
+
+                        <h3 class="font-display font-bold text-base text-lagoon text-center mt-2">${escapeHtml(plant.name)}</h3>
+                        <p class="text-[10px] italic text-lagoon/60 text-center">${escapeHtml(plant.latin)}</p>
+                        <p class="text-[11px] text-lagoon/75 text-center mt-2 leading-relaxed">${escapeHtml(plant.meaning)}</p>
+                    </div>
+
+                    <div class="mt-4 pt-3 border-t border-lagoon/10 text-center">
+                        <span class="text-[10px] font-bold text-lagoon/70">${escapeHtml(plant.tier)}</span>
+                    </div>
+                </div>
+                `;
+            }).join("");
+        }
+
+        // =========================================================================
+        // 5. ANA PANO BİLEŞENLERİNİ RENDER ETME
+        // =========================================================================
+        function renderAllDashboardComponents() {
+            const firstName = appState.userName.split(" ")[0] || "Öğrenci";
+            document.getElementById("dashboard-greeting").textContent = `Merhaba, ${firstName} 🌸`;
+            document.getElementById("dashboard-active-goal").textContent = appState.goal;
+            document.getElementById("active-scenario-pill").textContent = `Seçenek ${appState.activeScenarioKey}`;
+            const dayNames = {
+                "10-30": "30.11 Pzt",
+                "11-1": "01.12 Sal",
+                "11-2": "02.12 Çar",
+                "11-3": "03.12 Per",
+                "11-4": "04.12 Cum",
+                "11-5": "05.12 Cmt",
+                "11-6": "06.12 Paz"
+            };
+            const dateKey = `${appState.selectedMonth}-${appState.selectedDay}`;
+            const monthShort = String(appState.selectedMonth + 1).padStart(2, "0");
+            const dayShort = String(appState.selectedDay).padStart(2, "0");
+            const dailyTabBtn = document.getElementById("tab-daily");
+            if (dailyTabBtn) {
+                dailyTabBtn.textContent = `Günlük (${dayNames[dateKey] || `${dayShort}.${monthShort}`})`;
+            }
+            renderTaskList();
+            renderStudyChart();
+            renderMiniCalendar();
+            renderTimeline();
+            updateSidebarBotanicalUI();
+            lucide.createIcons();
+        }
+
+        function switchTaskTab(tabName) {
+            appState.activeTaskTab = tabName;
+            ["daily", "weekly", "resources"].forEach(t => {
+                const btn = document.getElementById(`tab-${t}`);
+                if (t === tabName) {
+                    btn.className = "task-tab active px-3.5 py-2 rounded-xl text-xs font-display font-bold transition cursor-pointer bg-lagoon text-vanilla shadow-xs flex items-center gap-1.5";
+                } else {
+                    btn.className = "task-tab px-3.5 py-2 rounded-xl text-xs font-display font-bold transition cursor-pointer bg-vanilla text-lagoon/75 hover:bg-blush/40 flex items-center gap-1.5";
+                }
+            });
+            renderTaskList();
+            lucide.createIcons();
+        }
+
+        function renderTaskList() {
+            const container = document.getElementById("dashboard-tasks-list");
+            let items = [];
+            if (appState.activeTaskTab === "daily") items = appState.dailyTasks;
+            else if (appState.activeTaskTab === "weekly") items = appState.weeklyTasks;
+            else items = appState.resources;
+
+            const completedCount = items.filter(i => i.done).length;
+            const tabLabel = appState.activeTaskTab === "daily" ? "Bugün" : appState.activeTaskTab === "weekly" ? "Bu Ay" : "Kaynaklar";
+            document.getElementById("tasks-progress-text").textContent = `${tabLabel}: ${completedCount} / ${items.length} tamamlandı`;
+
+            const pastelBadges = ["bg-blush/65", "bg-misty/55", "bg-sage/45"];
+
+            container.innerHTML = items.map((item, idx) => {
+                const badgeColor = pastelBadges[idx % pastelBadges.length];
+                const leftBadgeText = item.time || item.week || item.tag;
+                const subTag = item.type ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-vanilla text-lagoon/70 border border-lagoon/10">${escapeHtml(item.type)}</span>` : "";
+
+                return `
+                <div onclick="toggleDashboardItem('${appState.activeTaskTab}', ${idx})"
+                    class="group flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition cursor-pointer ${
+                        item.done
+                            ? "bg-vanilla/60 border-lagoon/10 opacity-70"
+                            : "bg-cardwhite hover:bg-vanilla/80 border-lagoon/10 shadow-2xs"
+                    }">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <div class="w-5 h-5 rounded-lg border-2 flex items-center justify-center shrink-0 transition ${
+                            item.done ? "bg-sage border-sage text-lagoon" : "border-lagoon/30 group-hover:border-rosewood"
+                        }">
+                            ${item.done ? '<i data-lucide="check" class="w-3.5 h-3.5 stroke-[3]"></i>' : ''}
+                        </div>
+                        <div class="min-w-0">
+                            <p class="text-xs sm:text-sm font-medium text-lagoon truncate ${item.done ? 'line-through text-lagoon/55' : ''}">
+                                ${escapeHtml(item.title)}
+                            </p>
+                            <div class="flex items-center gap-2 mt-1">
+                                ${subTag}
+                                <span class="text-[11px] text-lagoon/60 flex items-center gap-1">
+                                    <i data-lucide="clock" class="w-3 h-3"></i> ${escapeHtml(item.duration)}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+                    <span class="shrink-0 px-3 py-1 rounded-full ${badgeColor} text-lagoon font-display font-bold text-[11px]">
+                        ${escapeHtml(leftBadgeText)}
+                    </span>
+                </div>
+                `;
+            }).join("");
+        }
+
+        function toggleDashboardItem(tab, idx) {
+            let list = tab === "daily" ? appState.dailyTasks : tab === "weekly" ? appState.weeklyTasks : appState.resources;
+            if (!list[idx]) return;
+            const item = list[idx];
+            item.done = !item.done;
+
+            // Günlük görevlerin gün bazlı sözlükteki referansını da senkronize tut
+            const lookupKey = (appState.selectedMonth === 10 && appState.selectedDay === 30) ? 30 : (appState.selectedMonth === 11 ? appState.selectedDay : null);
+            if (tab === "daily" && lookupKey && appState.dailyTasksByDay[lookupKey]) {
+                appState.dailyTasksByDay[lookupKey] = appState.dailyTasks;
+            }
+
+            const minsVal = parseInt(item.duration, 10) || 30;
+            const todayBar = appState.weeklyChartMinutes.find(d => d.active);
+            if (todayBar) {
+                todayBar.mins = Math.max(15, todayBar.mins + (item.done ? minsVal : -minsVal));
+            }
+
+            // Her görev ID'si için yalnızca bir kez bitki büyüme puanı ver (tiki kaldırıp tekrar basınca ekstra puan vermez)
+            const taskUid = item.id || `${tab}-${idx}-${item.title}`;
+            if (item.done && !appState.awardedTaskIds.includes(taskUid)) {
+                appState.awardedTaskIds.push(taskUid);
+                advancePlantGrowth(25);
+            }
+
+            saveAppState();
+            renderTaskList();
+            renderStudyChart();
+            lucide.createIcons();
+        }
+
+        function renderStudyChart() {
+            const container = document.getElementById("study-bar-chart");
+            const data = appState.weeklyChartMinutes;
+            const maxMins = Math.max(...data.map(d => d.mins), 100);
+            const avg = Math.round(data.reduce((acc, d) => acc + d.mins, 0) / data.length);
+            document.getElementById("avg-study-minutes").textContent = `${avg} dk`;
+
+            container.innerHTML = data.map(d => {
+                const heightPct = Math.max(18, Math.round((d.mins / maxMins) * 100));
+                const barColor = d.active
+                    ? "bg-gradient-to-t from-rosewood to-blush"
+                    : "bg-lagoon/20 hover:bg-sage/70";
+                return `
+                <div class="flex flex-col items-center justify-end h-full gap-1.5 group">
+                    <span class="text-[10px] font-bold text-lagoon/70 opacity-0 group-hover:opacity-100 transition">${d.mins}d</span>
+                    <div class="w-full max-w-[34px] h-20 flex items-end justify-center">
+                        <div style="height: ${heightPct}%" class="chart-bar w-full rounded-t-xl ${barColor}"></div>
+                    </div>
+                    <span class="text-[11px] font-display font-bold ${d.active ? 'text-rosewood' : 'text-lagoon/65'}">${d.day}</span>
+                </div>
+                `;
+            }).join("");
+        }
+
+        function renderMiniCalendar() {
+            const grid = document.getElementById("mini-calendar-grid");
+            const year = appState.calendarYear;
+            const month = appState.calendarMonth; // 0 = Ocak ... 10 = Kasım, 11 = Aralık
+            const monthNamesTR = [
+                "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+            ];
+
+            const resetBtn = document.getElementById("reset-today-btn");
+            if (!(appState.selectedMonth === 10 && appState.selectedDay === 30)) {
+                resetBtn.classList.remove("hidden");
+            } else {
+                resetBtn.classList.add("hidden");
+            }
+
+            const monthBadge = document.getElementById("calendar-month-badge");
+            if (monthBadge) {
+                monthBadge.textContent = `${monthNamesTR[month]} ${year}`;
+            }
+
+            const firstDayOfMonth = new Date(year, month, 1).getDay(); // 0: Pazar, 1: Pzt ...
+            const startOffset = (firstDayOfMonth + 6) % 7; // Pazartesi başlangıçlı offset
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const prevMonthDays = new Date(year, month, 0).getDate();
+
+            let html = "";
+            for (let i = startOffset - 1; i >= 0; i--) {
+                html += `<span class="py-1 text-lagoon/25">${prevMonthDays - i}</span>`;
+            }
+
+            for (let d = 1; d <= daysInMonth; d++) {
+                const isSelected = (month === appState.selectedMonth && d === appState.selectedDay);
+                const hasPlan = (month === 10 && d === 30) || (month === 11 && [2, 3, 4, 5, 6].includes(d));
+                html += `
+                <button type="button" onclick="selectCalendarDay(${month}, ${d})"
+                    class="relative py-1.5 rounded-full font-display font-bold transition cursor-pointer ${
+                        isSelected
+                            ? "bg-blush text-lagoon shadow-2xs ring-2 ring-rosewood/40"
+                            : "hover:bg-vanilla text-lagoon/80"
+                    }">
+                    ${d}
+                    ${hasPlan && !isSelected ? '<span class="w-1 h-1 rounded-full bg-sage mx-auto block mt-0.5"></span>' : ''}
+                </button>
+                `;
+            }
+            grid.innerHTML = html;
+        }
+
+        function resetToToday() {
+            appState.calendarYear = 2026;
+            appState.calendarMonth = 10;
+            selectCalendarDay(10, 30);
+        }
+
+        function selectCalendarDay(month, day) {
+            appState.selectedMonth = month;
+            appState.selectedDay = day;
+            appState.calendarMonth = month;
+
+            const lookupKey = (month === 10 && day === 30) ? 30 : (month === 11 ? day : null);
+            if (lookupKey && appState.dailyTasksByDay && appState.dailyTasksByDay[lookupKey]) {
+                appState.dailyTasks = appState.dailyTasksByDay[lookupKey];
+            } else {
+                appState.dailyTasks = [
+                    { id: `d-free-${month}-${day}-1`, time: "Serbest", title: "Haftalık eksik kalan konuları tamamlama & tekrar", duration: "45 dk", done: false },
+                    { id: `d-free-${month}-${day}-2`, time: "Pratik", title: "10 parmak klavye antrenmanı", duration: "20 dk", done: false }
+                ];
+            }
+            renderAllDashboardComponents();
+        }
+
+        function changeCalendarMonth(delta) {
+            appState.calendarMonth += delta;
+            if (appState.calendarMonth > 11) {
+                appState.calendarMonth = 0;
+                appState.calendarYear += 1;
+            } else if (appState.calendarMonth < 0) {
+                appState.calendarMonth = 11;
+                appState.calendarYear -= 1;
+            }
+            renderMiniCalendar();
+        }
+
+        function renderTimeline() {
+            const container = document.getElementById("timeline-events-container");
+            const month = appState.selectedMonth;
+            const day = appState.selectedDay;
+            const monthNamesTR = [
+                "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+                "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"
+            ];
+            const dateTitles = {
+                "10-30": "30.11.2026 Pazartesi • Bugünün Akışı",
+                "11-1": "01.12.2026 Salı • Tampon & Tekrar Günü",
+                "11-2": "02.12.2026 Çarşamba • Günlük Akış",
+                "11-3": "03.12.2026 Perşembe • Günlük Akış",
+                "11-4": "04.12.2026 Cuma • Günlük Akış",
+                "11-5": "05.12.2026 Cumartesi • Günlük Akış",
+                "11-6": "06.12.2026 Pazar • Günlük Akış"
+            };
+            const key = `${month}-${day}`;
+            document.getElementById("timeline-date-title").textContent = dateTitles[key] || `${day} ${monthNamesTR[month]} ${appState.calendarYear} • Akış`;
+
+            const lookupKey = (month === 10 && day === 30) ? 30 : (month === 11 ? day : null);
+            let events = lookupKey ? appState.timelineByDay[lookupKey] : null;
+            if (!events) {
+                events = [
+                    { time: "Tampon", title: "Haftalık planda kayan konuları toparlama bloğu", type: "Esnek", duration: "45 dk", color: "bg-misty/45" },
+                    { time: "Pratik", title: "10 parmak klavye antrenmanı", type: "Rutin", duration: "20 dk", color: "bg-sage/40" }
+                ];
+            }
+
+            container.innerHTML = events.map(ev => `
+                <div class="flex items-start gap-3">
+                    <span class="text-[11px] font-display font-bold text-lagoon/55 w-11 pt-2 shrink-0">${escapeHtml(ev.time)}</span>
+                    <div class="flex-1 p-3 rounded-2xl ${ev.color} border border-lagoon/10">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-[10px] font-bold uppercase tracking-wider text-lagoon/70">${escapeHtml(ev.type)}</span>
+                            <span class="text-[10px] font-semibold text-lagoon/70">${escapeHtml(ev.duration)}</span>
+                        </div>
+                        <p class="text-xs font-display font-bold text-lagoon mt-0.5">${escapeHtml(ev.title)}</p>
+                    </div>
+                </div>
+            `).join("");
+        }
+
+        // =========================================================================
+        // 6. AÇILIR AI REVİZE CHATBOTU (CONTEXT RETENTION)
+        // =========================================================================
+        function toggleAiChatDrawer(forceState) {
+            const drawer = document.getElementById("ai-chat-drawer");
+            appState.isChatOpen = typeof forceState === "boolean" ? forceState : !appState.isChatOpen;
+            if (appState.isChatOpen) {
+                drawer.classList.remove("hidden");
+                drawer.classList.add("flex");
+            } else {
+                drawer.classList.add("hidden");
+                drawer.classList.remove("flex");
+            }
+        }
+
+        function sendQuickRevision(text) {
+            toggleAiChatDrawer(true);
+            document.getElementById("revision-input").value = text;
+            document.getElementById("revision-chat-form").dispatchEvent(new Event("submit"));
+        }
+
+        async function handleLiveRevisionChat(userMsg) {
+            appendChatBubble("user", userMsg);
+            const loadingId = appendChatBubble("ai", "Bağlam korunarak panon güncelleniyor...", true);
+
+            const systemPrompt = `Sen "Akıllı Yol Haritası ve Risk Analiz Asistanı"nın canlı revizyon modülüsün (Context Retention).
+Kullanıcının mevcut hedefi: "${appState.goal}", öğrenme tarzı: "${appState.style}".
+Mevcut günlük görevleri: ${JSON.stringify(appState.dailyTasks)}.
+Kullanıcının geri dönütüne göre mevcut ilerlemeyi silmeden görevleri güncelle ve kısa, motive edici bir Türkçe yanıt ver.`;
+
+            const schema = {
+                type: "OBJECT",
+                properties: {
+                    reply: { type: "STRING" },
+                    updatedDailyTasks: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                time: { type: "STRING" },
+                                title: { type: "STRING" },
+                                duration: { type: "STRING" },
+                                done: { type: "BOOLEAN" }
+                            },
+                            required: ["time", "title", "duration", "done"]
+                        }
+                    }
+                },
+                required: ["reply", "updatedDailyTasks"]
+            };
+
+            try {
+                const res = await callGeminiAPI({
+                    contents: [{ role: "user", parts: [{ text: userMsg }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: schema
+                    }
+                });
+
+                removeChatBubble(loadingId);
+                appendChatBubble("ai", res.reply);
+
+                if (res.updatedDailyTasks && res.updatedDailyTasks.length > 0) {
+                    appState.dailyTasks = res.updatedDailyTasks.map((t, idx) => ({
+                        id: `rev-${Date.now()}-${idx}`,
+                        time: t.time,
+                        title: t.title,
+                        duration: t.duration,
+                        done: t.done
+                    }));
+                    appState.timelineByDay[30] = appState.dailyTasks.map((t, idx) => ({
+                        time: t.time,
+                        title: t.title,
+                        type: "Revize Blok",
+                        duration: t.duration,
+                        color: idx % 2 === 0 ? "bg-blush/60" : "bg-sage/45"
+                    }));
+                    saveAppState();
+                    renderAllDashboardComponents();
+                    showToast("Görevler ve Timeline canlı olarak revize edildi!");
+                }
+            } catch (err) {
+                removeChatBubble(loadingId);
+                applyLocalSmartRevisionFallback(userMsg);
+            }
+        }
+
+        function applyLocalSmartRevisionFallback(msg) {
+            const lower = msg.toLowerCase();
+            if (lower.includes("doküman") || lower.includes("okuma")) {
+                appState.resources.unshift({
+                    id: "r-new",
+                    type: "Doküman",
+                    title: "Resmi Teknik Dokümantasyon ve Şartname Özeti",
+                    duration: "35 dk",
+                    tag: "Okuma",
+                    done: false
+                });
+                appendChatBubble("ai", "Kaynak listeni doküman/okuma ağırlıklı olacak şekilde güncelledim! 'Okunacak / İzlenecekler' sekmesinden inceleyebilirsin.");
+            } else {
+                appState.dailyTasks = appState.dailyTasks.slice(0, 3).map(t => ({
+                    ...t,
+                    duration: "35 dk",
+                    title: "[Revize] " + t.title.replace("[Revize] ", "")
+                }));
+                appState.timelineByDay[30] = appState.dailyTasks.map((t, idx) => ({
+                    time: t.time,
+                    title: t.title,
+                    type: "Revize Blok",
+                    duration: t.duration,
+                    color: idx % 2 === 0 ? "bg-blush/60" : "bg-sage/45"
+                }));
+                appendChatBubble("ai", "Anlaşıldı! Tamamlanan görevlerini koruyarak kalan blokları 35 dakikalık sıkıştırılmış kurtarma oturumlarına böldüm. Panon güncellendi.");
+            }
+            saveAppState();
+            renderAllDashboardComponents();
+            showToast("Plan başarıyla revize edildi!");
+        }
+
+        function appendChatBubble(role, text, isLoading = false) {
+            const box = document.getElementById("chat-messages-box");
+            const id = "cb-" + Date.now() + Math.random().toString(36).slice(2, 6);
+            const div = document.createElement("div");
+            div.id = id;
+            if (role === "user") {
+                div.className = "ml-6 bg-lagoon text-vanilla rounded-2xl rounded-tr-sm p-2.5 text-xs leading-relaxed shadow-2xs";
+            } else {
+                div.className = `mr-4 bg-cardwhite border border-lagoon/10 text-lagoon rounded-2xl rounded-tl-sm p-2.5 text-xs leading-relaxed ${isLoading ? 'animate-pulse-soft italic text-lagoon/65' : ''}`;
+            }
+            div.textContent = text;
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+            return id;
+        }
+
+        function removeChatBubble(id) {
+            const el = document.getElementById(id);
+            if (el) el.remove();
+        }
+
+        // =========================================================================
+        // 7. YOL HARİTASI OLUŞTURUCU (TREE OF THOUGHTS + SELF-CRITIQUE)
+        // =========================================================================
+        function renderBuilderComponents() {
+            const container = document.getElementById("builder-scenarios-container");
+            const meta = {
+                A: { label: "SEÇENEK A", bg: "bg-blush/55", badge: "bg-rosewood text-white" },
+                B: { label: "SEÇENEK B • ÖNERİLEN", bg: "bg-sage/45", badge: "bg-lagoon text-vanilla" },
+                C: { label: "SEÇENEK C", bg: "bg-misty/50", badge: "bg-cardwhite text-lagoon" }
+            };
+
+            container.innerHTML = ["A", "B", "C"].map(key => {
+                const sc = appState.scenarios[key];
+                const m = meta[key];
+                const isSelected = appState.activeScenarioKey === key;
+
+                return `
+                <div class="scenario-card rounded-bento p-5 ${m.bg} border-2 ${isSelected ? 'border-lagoon shadow-md' : 'border-transparent'} flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-3">
+                            <span class="text-[10px] font-display font-extrabold tracking-wider px-2.5 py-1 rounded-full ${m.badge}">${m.label}</span>
+                            <span class="text-xs font-bold text-lagoon/80">${escapeHtml(sc.duration)}</span>
+                        </div>
+                        <h3 class="font-display font-bold text-lg text-lagoon leading-snug">${escapeHtml(sc.title)}</h3>
+                        <p class="text-[11px] font-semibold text-lagoon/70 mt-1 mb-2.5">${escapeHtml(sc.pace)}</p>
+                        <p class="text-xs text-lagoon/85 leading-relaxed mb-4">${escapeHtml(sc.desc)}</p>
+                    </div>
+                    <button type="button" onclick="applyScenarioToDashboard('${key}')"
+                        class="w-full py-2.5 px-4 rounded-xl font-display font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer ${
+                            isSelected ? "bg-lagoon text-vanilla" : "bg-cardwhite/90 hover:bg-lagoon hover:text-vanilla text-lagoon"
+                        }">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                        <span>${isSelected ? "Panoda Aktif • Görüntüle" : "Bu Planı Panoya Aktar"}</span>
+                    </button>
+                </div>
+                `;
+            }).join("");
+
+            const riskContainer = document.getElementById("builder-risks-container");
+            riskContainer.innerHTML = appState.risks.map(r => `
+                <div class="p-4 rounded-2xl bg-blush/30 border border-rosewood/25">
+                    <h4 class="font-display font-bold text-xs text-rosewood flex items-center gap-1.5 mb-1">
+                        <i data-lucide="alert-triangle" class="w-3.5 h-3.5 shrink-0"></i>
+                        <span>${escapeHtml(r.title)}</span>
+                    </h4>
+                    <p class="text-xs text-lagoon/85 leading-relaxed">${escapeHtml(r.detail)}</p>
+                </div>
+            `).join("");
+        }
+
+        function applyScenarioToDashboard(key) {
+            appState.activeScenarioKey = key;
+            const sc = appState.scenarios[key];
+
+            appState.dailyTasks = sc.dailyTasks.map((t, i) => ({
+                id: `d-${key}-${i}`,
+                time: t.time,
+                title: t.title,
+                duration: t.duration,
+                done: i === 0
+            }));
+            appState.weeklyTasks = sc.weeklyTasks.map((t, i) => ({
+                id: `w-${key}-${i}`,
+                week: t.week,
+                title: t.title,
+                duration: t.duration,
+                done: i === 0
+            }));
+            appState.resources = sc.resources.map((r, i) => ({
+                id: `r-${key}-${i}`,
+                type: r.type,
+                title: r.title,
+                duration: r.duration,
+                tag: r.tag,
+                done: false
+            }));
+            appState.timelineByDay[30] = sc.dailyTasks.map((t, i) => ({
+                time: t.time,
+                title: t.title,
+                type: appState.style,
+                duration: t.duration,
+                color: i === 0 ? "bg-sage/40" : i === 1 ? "bg-blush/60" : "bg-misty/50"
+            }));
+
+            saveAppState();
+            switchView("dashboard");
+            showToast(`Seçenek ${key} (${sc.title}) Ana Panoya aktarıldı!`);
+        }
+
+        async function generateStrategiesWithGemini() {
+            const goal = document.getElementById("builder-goal").value.trim();
+            const hours = parseInt(document.getElementById("builder-hours").value, 10);
+            const constraints = document.getElementById("builder-constraints").value.trim() || "Özel kısıt yok.";
+            const style = appState.style;
+
+            if (!goal) {
+                showToast("Lütfen bir hedef gir.", true);
+                return;
+            }
+
+            const btn = document.getElementById("builder-submit-btn");
+            const origHTML = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin text-blush"></i> <span>Tree of Thoughts & Self-Critique Çalışıyor...</span>`;
+            lucide.createIcons();
+
+            const systemPrompt = `Sen "Akıllı Yol Haritası ve Risk Analiz Asistanı"sın.
+Kullanıcının hedefi, haftalık saati, öğrenme tarzı (${style}) ve kısıtlarına göre:
+1. Tree of Thoughts tekniğiyle 3 farklı strateji üret: A (Hızlı & Yoğun), B (Dengeli & Sürdürülebilir), C (Esnek & Düşük Riskli).
+2. Her senaryo için günlük görevler (dailyTasks), haftalık adımlar (weeklyTasks) ve kullanıcının öğrenme tarzına uygun okunacak/izlenecek kaynaklar (resources) oluştur.
+3. Self-Critique tekniğiyle kendi ürettiğin planları eleştirerek 2 adet gerçekçi risk ve darboğaz uyarısı (risks) yaz. Tüm çıktılar doğal Türkçe olmalıdır.`;
+
+            const userPrompt = `Hedef: ${goal}\nHaftalık Süre: ${hours} saat\nÖğrenme Tarzı: ${style}\nKısıtlar: ${constraints}`;
+
+            const scenarioSchema = {
+                type: "OBJECT",
+                properties: {
+                    title: { type: "STRING" },
+                    duration: { type: "STRING" },
+                    pace: { type: "STRING" },
+                    desc: { type: "STRING" },
+                    dailyTasks: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                time: { type: "STRING" },
+                                title: { type: "STRING" },
+                                duration: { type: "STRING" }
+                            },
+                            required: ["time", "title", "duration"]
+                        }
+                    },
+                    weeklyTasks: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                week: { type: "STRING" },
+                                title: { type: "STRING" },
+                                duration: { type: "STRING" }
+                            },
+                            required: ["week", "title", "duration"]
+                        }
+                    },
+                    resources: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                type: { type: "STRING" },
+                                title: { type: "STRING" },
+                                duration: { type: "STRING" },
+                                tag: { type: "STRING" }
+                            },
+                            required: ["type", "title", "duration", "tag"]
+                        }
+                    }
+                },
+                required: ["title", "duration", "pace", "desc", "dailyTasks", "weeklyTasks", "resources"]
+            };
+
+            const fullSchema = {
+                type: "OBJECT",
+                properties: {
+                    scenarios: {
+                        type: "OBJECT",
+                        properties: { A: scenarioSchema, B: scenarioSchema, C: scenarioSchema },
+                        required: ["A", "B", "C"]
+                    },
+                    risks: {
+                        type: "ARRAY",
+                        items: {
+                            type: "OBJECT",
+                            properties: {
+                                title: { type: "STRING" },
+                                detail: { type: "STRING" }
+                            },
+                            required: ["title", "detail"]
+                        }
+                    }
+                },
+                required: ["scenarios", "risks"]
+            };
+
+            try {
+                const res = await callGeminiAPI({
+                    contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+                    systemInstruction: { parts: [{ text: systemPrompt }] },
+                    generationConfig: {
+                        responseMimeType: "application/json",
+                        responseSchema: fullSchema
+                    }
+                });
+
+                appState.goal = goal;
+                appState.hours = hours;
+                appState.constraints = constraints;
+                appState.scenarios = res.scenarios;
+                appState.risks = res.risks;
+
+                saveAppState();
+                renderBuilderComponents();
+                showToast("3 strateji senaryosu ve risk analizi başarıyla üretildi!");
+            } catch (err) {
+                appState.goal = goal;
+                appState.hours = hours;
+                appState.constraints = constraints;
+                saveAppState();
+                renderBuilderComponents();
+                showToast("Hedefin güncellendi! Seçeneklerden birini panoya aktarabilirsin.");
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = origHTML;
+                lucide.createIcons();
+            }
+        }
+
+        // =========================================================================
+        // 8. GEMINI API YARDIMCISI, DIŞA AKTARMA VE AYARLAR
+        // =========================================================================
+        async function callGeminiAPI(payload) {
+            const keyToUse = runtimeApiKey || "";
+            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${keyToUse}`;
+            const delays = [1000, 2000, 4000];
+
+            for (let i = 0; i <= delays.length; i++) {
+                try {
+                    const response = await fetch(url, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify(payload)
+                    });
+                    if (!response.ok) throw new Error("API Hatası");
+                    const data = await response.json();
+                    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!text) throw new Error("Boş yanıt");
+                    return JSON.parse(text);
+                } catch (e) {
+                    if (i === delays.length) throw e;
+                    await new Promise(r => setTimeout(r, delays[i]));
+                }
+            }
+        }
+
+        function buildAgendaExportString() {
+            const activePlant = BOTANICAL_SPECIES[appState.activePlantIndex];
+            const lines = [
+                `🎯 HEDEF: ${appState.goal} (Seçenek ${appState.activeScenarioKey})`,
+                `🌱 Aktif Sera Bitkisi: ${activePlant.name} (%${appState.activePlantGrowth})`,
+                `🎨 Tarz: ${appState.style} | Haftalık: ${appState.hours} Saat`,
+                `========================================`,
+                `📅 GÜNLÜK GÖREVLER:`,
+                ...appState.dailyTasks.map(t => `${t.done ? '[x]' : '[ ]'} ${t.time} - ${t.title} (${t.duration})`),
+                ``,
+                `🗓️ HAFTALIK PLAN:`,
+                ...appState.weeklyTasks.map(t => `${t.done ? '[x]' : '[ ]'} ${t.week}: ${t.title} (${t.duration})`),
+                ``,
+                `📚 OKUNACAK / İZLENECEKLER:`,
+                ...appState.resources.map(r => `${r.done ? '[x]' : '[ ]'} [${r.tag}] ${r.title} (${r.duration})`)
+            ];
+            return lines.join("\n");
+        }
+
+        function copyTasksDirectly() {
+            copyTextSafe(buildAgendaExportString());
+            showToast("Ajanda formatındaki tüm görevler panoya kopyalandı!");
+        }
+
+        function openExportModal() {
+            document.getElementById("export-textarea").value = buildAgendaExportString();
+            const modal = document.getElementById("export-modal");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function closeExportModal() {
+            const modal = document.getElementById("export-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function copyExportText() {
+            copyTextSafe(document.getElementById("export-textarea").value);
+            showToast("Metin panoya kopyalandı!");
+            closeExportModal();
+        }
+
+        function openSettingsModal() {
+            document.getElementById("settings-user-name").value = appState.userName;
+            document.getElementById("settings-user-role").value = appState.userRole;
+            const modal = document.getElementById("settings-modal");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function closeSettingsModal() {
+            const modal = document.getElementById("settings-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function saveSettings() {
+            const newName = document.getElementById("settings-user-name").value.trim();
+            const newRole = document.getElementById("settings-user-role").value.trim();
+            if (newName) {
+                appState.userName = newName;
+                localStorage.setItem("gemini_roadmap_user_name", newName);
+            }
+            if (newRole) {
+                appState.userRole = newRole;
+                localStorage.setItem("gemini_roadmap_user_role", newRole);
+            }
+            updateProfileHeaderUI();
+            runtimeApiKey = document.getElementById("custom-api-key").value.trim();
+            if (runtimeApiKey) {
+                localStorage.setItem("gemini_roadmap_api_key", runtimeApiKey);
+            } else {
+                localStorage.removeItem("gemini_roadmap_api_key");
+            }
+            const fbRaw = document.getElementById("firebase-config-input").value.trim();
+            if (fbRaw) {
+                try {
+                    JSON.parse(fbRaw);
+                    localStorage.setItem("gemini_roadmap_firebase_config", fbRaw);
+                    initFirebaseIfConfigured();
+                } catch (e) {
+                    showToast("Firebase JSON formatı geçersiz, lütfen süslü parantezli geçerli JSON girin.", true);
+                    return;
+                }
+            } else {
+                localStorage.removeItem("gemini_roadmap_firebase_config");
+            }
+            saveAppState();
+            closeSettingsModal();
+            renderAllDashboardComponents();
+            showToast("Ayarlar ve API anahtarı kaydedildi!");
+        }
+
+        function copyTextSafe(text) {
+            const ta = document.createElement("textarea");
+            ta.value = text;
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            try { document.execCommand("copy"); } catch (e) {}
+            document.body.removeChild(ta);
+        }
+
+        function showToast(message, isError = false) {
+            const container = document.getElementById("toast-container");
+            const el = document.createElement("div");
+            el.className = `pointer-events-auto px-4 py-3 rounded-2xl shadow-lg text-xs font-medium flex items-center gap-2 transition-all duration-300 ${
+                isError ? "bg-rosewood text-white" : "bg-lagoon text-vanilla border border-white/10"
+            }`;
+            el.innerHTML = `
+                <i data-lucide="${isError ? 'alert-circle' : 'check-circle'}" class="w-4 h-4 text-blush shrink-0"></i>
+                <span>${escapeHtml(message)}</span>
+            `;
+            container.appendChild(el);
+            lucide.createIcons();
+            setTimeout(() => {
+                el.style.opacity = "0";
+                el.style.transform = "translateY(8px)";
+                setTimeout(() => el.remove(), 300);
+            }, 3200);
+        }
+
+        function escapeHtml(str) {
+            if (!str) return "";
+            return String(str)
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;");
+        }
+    </script>
+</body>
+</html>

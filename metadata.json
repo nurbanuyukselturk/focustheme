@@ -1,0 +1,6 @@
+{
+  "name": "Akıllı Yol Haritası ve Dijital Sera",
+  "description": "Düşük düşünme süreli yapay zeka destekli yol haritası, e-posta doğrulama ve tarama, görünür geri bildirim revizyonları, manuel görev ekleme ve botanik sera takip sistemi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

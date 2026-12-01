@@ -1,0 +1,264 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile with isolated PII fields.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "emailVerified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "emailVerified", "createdAt", "updatedAt"]
+    },
+    "RoadmapConfig": {
+      "title": "RoadmapConfig",
+      "description": "User's study roadmap strategy settings, botanical greenhouse progress, chart metrics, and AI scenarios.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "hours": {
+          "type": "number"
+        },
+        "style": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "constraints": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "activeScenarioKey": {
+          "type": "string",
+          "enum": ["A", "B", "C"]
+        },
+        "activePlantIndex": {
+          "type": "number"
+        },
+        "activePlantGrowth": {
+          "type": "number"
+        },
+        "unlockedCount": {
+          "type": "number"
+        },
+        "latestBotanicalNote": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "awardedTaskIds": {
+          "type": "array"
+        },
+        "weeklyChartMinutes": {
+          "type": "array"
+        },
+        "scenarios": {
+          "type": "object"
+        },
+        "risks": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "goal",
+        "hours",
+        "style",
+        "constraints",
+        "activeScenarioKey",
+        "activePlantIndex",
+        "activePlantGrowth",
+        "unlockedCount",
+        "latestBotanicalNote",
+        "awardedTaskIds",
+        "weeklyChartMinutes",
+        "scenarios",
+        "risks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RoadmapTask": {
+      "title": "RoadmapTask",
+      "description": "An individual daily task, weekly milestone, learning resource, or timeline block (manual or AI-generated/revised).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["daily", "weekly", "resource", "timeline"]
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "timeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "duration": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "durationMins": {
+          "type": "number"
+        },
+        "tag": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "resourceType": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["manual", "ai", "ai-feedback", "email-scan"]
+        },
+        "feedbackNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "kind",
+        "dateKey",
+        "timeLabel",
+        "title",
+        "duration",
+        "durationMins",
+        "tag",
+        "resourceType",
+        "done",
+        "source",
+        "feedbackNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FeedbackEntry": {
+      "title": "FeedbackEntry",
+      "description": "Visible audit record of user feedback submitted to AI and the resulting schedule changes.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userPrompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "aiReply": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "affectedCount": {
+          "type": "number"
+        },
+        "dateKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "userPrompt", "aiReply", "affectedCount", "dateKey", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile isolated to the authenticated owner."
+    },
+    "/users/{userId}/roadmaps/{roadmapId}": {
+      "schema": { "$ref": "#/entities/RoadmapConfig" },
+      "description": "User's active roadmap configuration, botanical greenhouse state, and scenario presets."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/RoadmapTask" },
+      "description": "Individual daily, weekly, resource, and timeline items supporting manual edits and AI feedback tracking."
+    },
+    "/users/{userId}/feedbackLogs/{logId}": {
+      "schema": { "$ref": "#/entities/FeedbackEntry" },
+      "description": "Chronological log of user AI feedback and visible schedule revisions."
+    }
+  }
+}

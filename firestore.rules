@@ -1,0 +1,190 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'emailVerified', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.role is string && data.role.size() <= 120
+        && data.emailVerified is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoadmapConfig(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'goal', 'hours', 'style', 'constraints', 'activeScenarioKey',
+          'activePlantIndex', 'activePlantGrowth', 'unlockedCount', 'latestBotanicalNote',
+          'awardedTaskIds', 'weeklyChartMinutes', 'scenarios', 'risks', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'goal', 'hours', 'style', 'constraints', 'activeScenarioKey',
+          'activePlantIndex', 'activePlantGrowth', 'unlockedCount', 'latestBotanicalNote',
+          'awardedTaskIds', 'weeklyChartMinutes', 'scenarios', 'risks', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.goal is string && data.goal.size() >= 1 && data.goal.size() <= 200
+        && data.hours is number && data.hours >= 1 && data.hours <= 80
+        && data.style is string && data.style.size() >= 1 && data.style.size() <= 80
+        && data.constraints is string && data.constraints.size() <= 500
+        && data.activeScenarioKey in ['A', 'B', 'C']
+        && data.activePlantIndex is number && data.activePlantIndex >= 0 && data.activePlantIndex <= 11
+        && data.activePlantGrowth is number && data.activePlantGrowth >= 0 && data.activePlantGrowth <= 100
+        && data.unlockedCount is number && data.unlockedCount >= 1 && data.unlockedCount <= 12
+        && data.latestBotanicalNote is string && data.latestBotanicalNote.size() <= 1000
+        && data.awardedTaskIds is list && data.awardedTaskIds.size() <= 500
+        && (data.awardedTaskIds.size() == 0 || data.awardedTaskIds[0] is string)
+        && data.weeklyChartMinutes is list && data.weeklyChartMinutes.size() == 7
+        && data.weeklyChartMinutes[0] is map
+        && data.scenarios is map
+        && data.scenarios.keys().hasOnly(['A', 'B', 'C'])
+        && data.risks is list && data.risks.size() <= 10
+        && (data.risks.size() == 0 || data.risks[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRoadmapTask(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'kind', 'dateKey', 'timeLabel', 'title', 'duration',
+          'durationMins', 'tag', 'resourceType', 'done', 'source', 'feedbackNote',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'kind', 'dateKey', 'timeLabel', 'title', 'duration',
+          'durationMins', 'tag', 'resourceType', 'done', 'source', 'feedbackNote',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.kind in ['daily', 'weekly', 'resource', 'timeline']
+        && data.dateKey is string && data.dateKey.size() >= 1 && data.dateKey.size() <= 32
+        && data.timeLabel is string && data.timeLabel.size() >= 1 && data.timeLabel.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.duration is string && data.duration.size() >= 1 && data.duration.size() <= 40
+        && data.durationMins is number && data.durationMins >= 1 && data.durationMins <= 600
+        && data.tag is string && data.tag.size() <= 40
+        && data.resourceType is string && data.resourceType.size() <= 40
+        && data.done is bool
+        && data.source in ['manual', 'ai', 'ai-feedback', 'email-scan']
+        && data.feedbackNote is string && data.feedbackNote.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackEntry(data, userId) {
+      return data.keys().hasAll(['ownerId', 'userPrompt', 'aiReply', 'affectedCount', 'dateKey', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'userPrompt', 'aiReply', 'affectedCount', 'dateKey', 'createdAt'])
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.userPrompt is string && data.userPrompt.size() >= 1 && data.userPrompt.size() <= 500
+        && data.aiReply is string && data.aiReply.size() >= 1 && data.aiReply.size() <= 1000
+        && data.affectedCount is number && data.affectedCount >= 0 && data.affectedCount <= 50
+        && data.dateKey is string && data.dateKey.size() >= 1 && data.dateKey.size() <= 32
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'role', 'emailVerified', 'updatedAt']);
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      match /roadmaps/{roadmapId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(roadmapId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(roadmapId)
+          && isValidRoadmapConfig(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(roadmapId)
+          && isValidRoadmapConfig(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'goal', 'hours', 'style', 'constraints', 'activeScenarioKey',
+            'activePlantIndex', 'activePlantGrowth', 'unlockedCount', 'latestBotanicalNote',
+            'awardedTaskIds', 'weeklyChartMinutes', 'scenarios', 'risks', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(roadmapId);
+      }
+
+      match /tasks/{taskId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(taskId)
+          && isValidRoadmapTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(taskId)
+          && isValidRoadmapTask(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'kind', 'dateKey', 'timeLabel', 'title', 'duration',
+            'durationMins', 'tag', 'resourceType', 'done', 'source', 'feedbackNote', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isVerifiedOwner(userId) && isValidId(taskId);
+      }
+
+      match /feedbackLogs/{logId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(logId)
+          && isValidFeedbackEntry(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}
