@@ -11,6 +11,7 @@ import {
   Clock,
   Edit3,
   History,
+  KeyRound,
   Loader2,
   MailCheck,
   MessageCircle,
@@ -39,6 +40,8 @@ interface DashboardViewProps {
   tasks: RoadmapTask[];
   feedbackHistory: FeedbackEntry[];
   selectedDateKey: string;
+  hasApiKey?: boolean;
+  onOpenApiKeyModal?: () => void;
   onSelectDateKey: (dateKey: string) => void;
   onToggleTask: (taskId: string) => void;
   onAddManualTask: (input: {
@@ -99,6 +102,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   tasks,
   feedbackHistory,
   selectedDateKey,
+  hasApiKey = true,
+  onOpenApiKeyModal,
   onSelectDateKey,
   onToggleTask,
   onAddManualTask,
@@ -284,6 +289,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const cleanText = textToSend.trim();
     if (!cleanText || revising) return;
 
+    if (!hasApiKey) {
+      await onApplyAiFeedback(cleanText);
+      return;
+    }
+
     setIsChatOpen(true);
     setRevising(true);
     setChatBubbles((prev) => [
@@ -311,6 +321,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     e.preventDefault();
     const text = feedbackInput.trim();
     if (!text) return;
+    if (!hasApiKey) {
+      await onApplyAiFeedback(text);
+      return;
+    }
     setFeedbackInput('');
     await submitFeedbackToAi(text);
   };
@@ -1041,14 +1055,26 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Düşük düşünme süresi · Değişiklikler programda görünür
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsChatOpen(false)}
-                  className="p-1.5 rounded-lg hover:bg-white/10 text-vanilla/80 cursor-pointer"
-                  aria-label="Sohbeti kapat"
-                >
-                  <ChevronDown className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1">
+                  {onOpenApiKeyModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenApiKeyModal}
+                      className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-display font-bold text-blush flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>{hasApiKey ? 'Anahtar' : 'Anahtar Gir'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsChatOpen(false)}
+                    className="p-1.5 rounded-lg hover:bg-white/10 text-vanilla/80 cursor-pointer"
+                    aria-label="Sohbeti kapat"
+                  >
+                    <ChevronDown className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="p-3.5 space-y-2.5 max-h-60 overflow-y-auto bg-vanilla/60 text-xs">

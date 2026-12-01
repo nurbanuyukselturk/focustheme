@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Mail,
   MailCheck,
@@ -24,6 +25,8 @@ interface EmailControlModalProps {
   user: UserProfile | null;
   activeGoal: string;
   selectedDateKey: string;
+  userApiKey: string;
+  onOpenApiKeyModal: () => void;
   onClose: () => void;
   onGoogleSignIn: () => Promise<void>;
   onSignOut: () => Promise<void>;
@@ -37,6 +40,8 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
   user,
   activeGoal,
   selectedDateKey,
+  userApiKey,
+  onOpenApiKeyModal,
   onClose,
   onGoogleSignIn,
   onSignOut,
@@ -92,13 +97,21 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
       onNotify('Lütfen kontrol edilecek e-posta başlığı veya metni girin.', true);
       return;
     }
+    if (!userApiKey) {
+      onNotify('Hızlı AI e-posta taraması için kendi Gemini API anahtarınızı girin.', true);
+      onOpenApiKeyModal();
+      return;
+    }
     setScanningMail(true);
     setScanResult(null);
     setAddedIndices([]);
     try {
       const res = await fetch('/api/ai/email-scan', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-gemini-api-key': userApiKey,
+        },
         body: JSON.stringify({
           subject: mailSubject.trim(),
           body: mailBody.trim(),
@@ -109,6 +122,13 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
       const data = await res.json();
       if (!res.ok) {
         onNotify(data.error || 'E-posta analizi yapılamadı.', true);
+        if (
+          res.status === 401 ||
+          data.code === 'API_KEY_REQUIRED' ||
+          data.code === 'API_KEY_INVALID'
+        ) {
+          onOpenApiKeyModal();
+        }
         return;
       }
       setScanResult(data as EmailScanResult);
@@ -338,10 +358,20 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
                   className="w-full px-3.5 py-2.5 rounded-xl bg-vanilla/80 border border-lagoon/15 text-xs text-lagoon focus:outline-none focus:border-rosewood focus:bg-cardwhite"
                 />
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-lagoon/65">
-                  Model: Hızlı Yanıt (Düşük Düşünme) · Seçili tarih: {selectedDateKey}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-lagoon/65">
+                  <span>
+                    Model: Hızlı Yanıt (Düşük Düşünme) · Seçili tarih: {selectedDateKey}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenApiKeyModal}
+                    className="inline-flex items-center gap-1 font-display font-bold text-rosewood underline cursor-pointer whitespace-nowrap"
+                  >
+                    <KeyRound className="w-3 h-3" />
+                    <span>{userApiKey ? 'API Anahtarını Değiştir' : 'API Anahtarı Gir'}</span>
+                  </button>
+                </div>
                 <button
                   type="submit"
                   disabled={scanningMail}

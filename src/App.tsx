@@ -6,6 +6,7 @@ import {
   Cloud,
   Flower2,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   MailCheck,
   Menu,
@@ -65,8 +66,10 @@ import { BuilderView } from './components/BuilderView';
 import { SeraView } from './components/SeraView';
 import { EmailControlModal } from './components/EmailControlModal';
 import { ExportModal } from './components/ExportModal';
+import { ApiKeyModal } from './components/ApiKeyModal';
 
 const LOCAL_STORAGE_KEY = 'akilli_yol_haritasi_v3';
+const BYOK_STORAGE_KEY = 'byok_gemini_api_key';
 
 interface LocalSnapshot {
   config: RoadmapConfig;
@@ -101,6 +104,14 @@ export default function App() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [emailModalTab, setEmailModalTab] = useState<'verify' | 'scan'>('verify');
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  const [userApiKey, setUserApiKey] = useState<string>(() => {
+    try {
+      return localStorage.getItem(BYOK_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const notify = useCallback((message: string, isError = false) => {
@@ -110,6 +121,30 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3400);
   }, []);
+
+  const handleSaveApiKey = useCallback(
+    (key: string) => {
+      const cleaned = key.trim();
+      setUserApiKey(cleaned);
+      try {
+        localStorage.setItem(BYOK_STORAGE_KEY, cleaned);
+      } catch {
+        // ignore storage quota error
+      }
+      notify('Kendi Gemini API anahtarınız tarayıcınıza kaydedildi.');
+    },
+    [notify]
+  );
+
+  const handleClearApiKey = useCallback(() => {
+    setUserApiKey('');
+    try {
+      localStorage.removeItem(BYOK_STORAGE_KEY);
+    } catch {
+      // ignore storage error
+    }
+    notify('Gemini API anahtarınız tarayıcıdan temizlendi.');
+  }, [notify]);
 
   // Yerel depolamayı yükle (giriş yapılmadığında)
   useEffect(() => {
@@ -630,6 +665,12 @@ export default function App() {
   const handleApplyAiFeedback = async (
     feedbackText: string
   ): Promise<{ reply: string; durationMs: number } | null> => {
+    if (!userApiKey) {
+      notify('AI geri bildirimi için önce kendi Gemini API anahtarınızı girin.', true);
+      setApiKeyModalOpen(true);
+      return null;
+    }
+
     const currentDaily = tasks.filter(
       (t) => t.kind === 'daily' && t.dateKey === selectedDateKey
     );
@@ -639,7 +680,10 @@ export default function App() {
     try {
       const res = await fetch('/api/ai/revise', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-gemini-api-key': userApiKey,
+        },
         body: JSON.stringify({
           feedback: feedbackText,
           goal: config.goal,
@@ -653,6 +697,13 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) {
         notify(data.error || 'AI geri bildirimi işlenemedi.', true);
+        if (
+          res.status === 401 ||
+          data.code === 'API_KEY_REQUIRED' ||
+          data.code === 'API_KEY_INVALID'
+        ) {
+          setApiKeyModalOpen(true);
+        }
         return null;
       }
 
@@ -1005,6 +1056,15 @@ export default function App() {
         ))}
       </div>
 
+      {/* Kendi Gemini API Anahtarı (BYOK) Modalı */}
+      <ApiKeyModal
+        open={apiKeyModalOpen}
+        currentKey={userApiKey}
+        onClose={() => setApiKeyModalOpen(false)}
+        onSaveKey={handleSaveApiKey}
+        onClearKey={handleClearApiKey}
+      />
+
       {/* E-posta Kontrol Merkezi Modalı */}
       <EmailControlModal
         open={emailModalOpen}
@@ -1012,6 +1072,8 @@ export default function App() {
         user={userProfile}
         activeGoal={config.goal}
         selectedDateKey={selectedDateKey}
+        userApiKey={userApiKey}
+        onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
         onClose={() => setEmailModalOpen(false)}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
@@ -1187,8 +1249,8 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Sol Alt: Bitki Büyüme + Sıfırla */}
-          <div className="space-y-3 pt-3 border-t border-white/10">
+          {/* Sol Alt: Bitki Büyüme + API Anahtarı + Sıfırla */}
+          <div className="space-y-2.5 pt-3 border-t border-white/10">
             <button
               type="button"
               onClick={() => setView('sera')}
@@ -1214,6 +1276,27 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => {
+                setApiKeyModalOpen(true);
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full py-2 px-3 rounded-xl text-[11px] font-display font-semibold flex items-center justify-between gap-2 transition cursor-pointer border whitespace-nowrap ${
+                userApiKey
+                  ? 'bg-white/5 hover:bg-white/10 text-vanilla border-white/15'
+                  : 'bg-blush/20 hover:bg-blush/30 text-blush border-blush/40'
+              }`}
+            >
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span>API Anahtarım</span>
+              </span>
+              <span className={userApiKey ? 'text-sage' : 'text-blush'}>
+                {userApiKey ? 'Girildi' : 'Gerekli'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleResetLocal}
               className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-rosewood/25 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer border border-white/10"
             >
@@ -1231,6 +1314,8 @@ export default function App() {
             tasks={tasks}
             feedbackHistory={feedbackHistory}
             selectedDateKey={selectedDateKey}
+            hasApiKey={Boolean(userApiKey)}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onSelectDateKey={setSelectedDateKey}
             onToggleTask={handleToggleTask}
             onAddManualTask={handleAddManualTask}
@@ -1250,6 +1335,8 @@ export default function App() {
         {view === 'builder' && (
           <BuilderView
             config={config}
+            userApiKey={userApiKey}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onApplyScenario={handleApplyScenario}
             onUpdateGeneratedPlan={handleUpdateGeneratedPlan}
             onBackToDashboard={() => setView('dashboard')}

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Code2,
   GitBranch,
+  KeyRound,
   Loader2,
   PlayCircle,
   ShieldAlert,
@@ -16,6 +17,8 @@ import { RiskItem, RoadmapConfig, ScenarioKey, ScenarioPlan } from '../types';
 
 interface BuilderViewProps {
   config: RoadmapConfig;
+  userApiKey: string;
+  onOpenApiKeyModal: () => void;
   onApplyScenario: (key: ScenarioKey, goal: string, hours: number, style: string, constraints: string) => void;
   onUpdateGeneratedPlan: (
     goal: string,
@@ -37,6 +40,8 @@ const LEARNING_STYLES = [
 
 export const BuilderView: React.FC<BuilderViewProps> = ({
   config,
+  userApiKey,
+  onOpenApiKeyModal,
   onApplyScenario,
   onUpdateGeneratedPlan,
   onBackToDashboard,
@@ -57,11 +62,20 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
       return;
     }
 
+    if (!userApiKey) {
+      onNotify('Yol haritası üretmek için önce kendi Gemini API anahtarınızı girin.', true);
+      onOpenApiKeyModal();
+      return;
+    }
+
     setLoading(true);
     try {
       const res = await fetch('/api/ai/roadmap', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-gemini-api-key': userApiKey,
+        },
         body: JSON.stringify({
           goal: cleanGoal,
           hours,
@@ -72,6 +86,13 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
       const data = await res.json();
       if (!res.ok) {
         onNotify(data.error || 'Yol haritası üretilemedi.', true);
+        if (
+          res.status === 401 ||
+          data.code === 'API_KEY_REQUIRED' ||
+          data.code === 'API_KEY_INVALID'
+        ) {
+          onOpenApiKeyModal();
+        }
         return;
       }
 
@@ -210,10 +231,22 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
           </div>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-lagoon/65">
-              Düşük düşünme modunda 3 senaryo ve risk analizi hızlıca üretilir; seçtiğin
-              senaryo doğrudan panona aktarılır.
-            </span>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-lagoon/65">
+              <span>
+                Düşük düşünme modunda 3 senaryo ve risk analizi kendi API anahtarınızla
+                hızlıca üretilir.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenApiKeyModal}
+                className="inline-flex items-center gap-1 font-display font-bold text-rosewood underline cursor-pointer whitespace-nowrap"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>
+                  {userApiKey ? 'API Anahtarını Değiştir' : 'Kendi API Anahtarını Gir'}
+                </span>
+              </button>
+            </div>
             <button
               type="submit"
               disabled={loading}

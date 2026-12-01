@@ -12,10 +12,17 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = 'gemini-4-hydrogen';
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY ortam değişkeni tanımlı değil. Lütfen Settings > Secrets panelinden kontrol edin.');
+class MissingUserApiKeyError extends Error {
+  constructor() {
+    super('AI özellikleri için kendi Gemini API anahtarınızı girmelisiniz.');
+    this.name = 'MissingUserApiKeyError';
+  }
+}
+
+function getGeminiClient(rawHeader?: string): GoogleGenAI {
+  const apiKey = typeof rawHeader === 'string' ? rawHeader.trim() : '';
+  if (!apiKey || apiKey.length > 256 || /\s/.test(apiKey)) {
+    throw new MissingUserApiKeyError();
   }
   return new GoogleGenAI({
     apiKey,
@@ -25,6 +32,23 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function handleAiRouteError(err: unknown, fallbackMessage: string) {
+  if (err instanceof MissingUserApiKeyError) {
+    return { status: 401, body: { error: err.message, code: 'API_KEY_REQUIRED' } };
+  }
+  const msg = err instanceof Error ? err.message : fallbackMessage;
+  if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAUTHENTICATED/i.test(msg)) {
+    return {
+      status: 401,
+      body: {
+        error: 'Girdiğiniz Gemini API anahtarı geçersiz veya yetkisiz görünüyor. Lütfen anahtarınızı kontrol edin.',
+        code: 'API_KEY_INVALID',
+      },
+    };
+  }
+  return { status: 500, body: { error: msg } };
 }
 
 const COMMON_DOMAIN_TYPOS: Record<string, string> = {
@@ -155,7 +179,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Lütfen kontrol edilecek e-posta konusunu veya metnini girin.' });
       }
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(req.header('x-gemini-api-key'));
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
         contents: `Tarih: ${dateKey}\nHedef: ${goal}\nE-posta Konusu: ${subject || '(Belirtilmedi)'}\nE-posta İçeriği:\n${body}`,
@@ -198,8 +222,8 @@ async function startServer() {
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'E-posta analizi sırasında hata oluştu.';
-      return res.status(500).json({ error: msg });
+      const handled = handleAiRouteError(err, 'E-posta analizi sırasında hata oluştu.');
+      return res.status(handled.status).json(handled.body);
     }
   });
 
@@ -216,7 +240,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Lütfen bir hedef veya proje girin.' });
       }
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(req.header('x-gemini-api-key'));
       const scenarioSchema = {
         type: Type.OBJECT,
         properties: {
@@ -312,8 +336,8 @@ async function startServer() {
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Yol haritası üretilirken hata oluştu.';
-      return res.status(500).json({ error: msg });
+      const handled = handleAiRouteError(err, 'Yol haritası üretilirken hata oluştu.');
+      return res.status(handled.status).json(handled.body);
     }
   });
 
@@ -333,7 +357,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Lütfen AI asistanına bir geri bildirim yazın.' });
       }
 
-      const ai = getGeminiClient();
+      const ai = getGeminiClient(req.header('x-gemini-api-key'));
       const response = await ai.models.generateContent({
         model: MODEL_NAME,
         contents: JSON.stringify({
@@ -428,8 +452,8 @@ async function startServer() {
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Canlı revizyon sırasında hata oluştu.';
-      return res.status(500).json({ error: msg });
+      const handled = handleAiRouteError(err, 'Canlı revizyon sırasında hata oluştu.');
+      return res.status(handled.status).json(handled.body);
     }
   });
 
