@@ -38,6 +38,13 @@ const LEARNING_STYLES = [
   { label: 'Uygulama / Proje', short: 'Uygulama', icon: Code2 },
 ];
 
+function parseSelectedStyles(raw: string): string[] {
+  const matched = LEARNING_STYLES.map((s) => s.label).filter((label) =>
+    raw.includes(label)
+  );
+  return matched.length > 0 ? matched : ['Uygulama / Proje'];
+}
+
 export const BuilderView: React.FC<BuilderViewProps> = ({
   config,
   userApiKey,
@@ -49,10 +56,24 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
 }) => {
   const [goal, setGoal] = useState(config.goal === 'İlk Odak Hedefim' ? '' : config.goal);
   const [hours, setHours] = useState(config.hours);
-  const [style, setStyle] = useState(config.style);
+  const [selectedStyles, setSelectedStyles] = useState<string[]>(() =>
+    parseSelectedStyles(config.style || 'Uygulama / Proje')
+  );
+  const style = selectedStyles.join(' + ');
   const [constraints, setConstraints] = useState(config.constraints);
   const [loading, setLoading] = useState(false);
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null);
+
+  const handleToggleStyle = (label: string) => {
+    setSelectedStyles((prev) => {
+      if (prev.includes(label)) {
+        return prev.length > 1 ? prev.filter((item) => item !== label) : prev;
+      }
+      return LEARNING_STYLES.map((s) => s.label).filter(
+        (l) => l === label || prev.includes(l)
+      );
+    });
+  };
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -191,17 +212,18 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-lagoon mb-1.5">
-                Tercih Ettiğin Öğrenme Tarzı
+                Tercih Ettiğin Öğrenme Tarzı (Çoklu Seçim)
               </label>
               <div className="grid grid-cols-3 gap-2">
                 {LEARNING_STYLES.map((item) => {
                   const Icon = item.icon;
-                  const active = style === item.label;
+                  const active = selectedStyles.includes(item.label);
                   return (
                     <button
                       key={item.label}
                       type="button"
-                      onClick={() => setStyle(item.label)}
+                      aria-pressed={active}
+                      onClick={() => handleToggleStyle(item.label)}
                       className={`px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
                         active
                           ? 'bg-lagoon text-vanilla border-lagoon'

@@ -8,6 +8,8 @@ import {
   HardDrive,
   KeyRound,
   LayoutDashboard,
+  Loader2,
+  LogOut,
   MailCheck,
   Menu,
   RotateCcw,
@@ -16,9 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
-  onAuthStateChanged,
+  updateProfile,
   User as FirebaseUser,
 } from 'firebase/auth';
 import {
@@ -67,9 +73,18 @@ import { SeraView } from './components/SeraView';
 import { EmailControlModal } from './components/EmailControlModal';
 import { ExportModal } from './components/ExportModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
+import { AuthOnboardingScreen } from './components/AuthOnboardingScreen';
 
 const LOCAL_STORAGE_KEY = 'akilli_yol_haritasi_v3';
 const BYOK_STORAGE_KEY = 'byok_gemini_api_key';
+const SESSION_STORAGE_KEY = 'akilli_yol_haritasi_session_v1';
+const ONBOARDING_DONE_PREFIX = 'akilli_yol_haritasi_onboarding_done_';
+
+interface LocalSession {
+  mode: 'guest' | 'unverified';
+  displayName: string;
+  email: string;
+}
 
 interface LocalSnapshot {
   config: RoadmapConfig;
@@ -92,8 +107,18 @@ export default function App() {
   const [view, setView] = useState<ViewName>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [localSession, setLocalSession] = useState<LocalSession | null>(() => {
+    try {
+      const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+      return raw ? (JSON.parse(raw) as LocalSession) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [onboardingDone, setOnboardingDone] = useState<boolean>(false);
   const [config, setConfig] = useState<RoadmapConfig>(DEFAULT_ROADMAP_CONFIG);
   const [tasks, setTasks] = useState<RoadmapTask[]>(() =>
     createInitialTasks(DEFAULT_DATE_KEY)
@@ -177,6 +202,61 @@ export default function App() {
     }
   }, [config, tasks, feedbackHistory, firebaseUser]);
 
+  const syncVerifiedUserDocs = useCallback(async (fbUser: FirebaseUser) => {
+    const profile: UserProfile = {
+      uid: fbUser.uid,
+      email: fbUser.email || '',
+      displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Öğrenci',
+      role: 'Kişisel Gelişim & Planlama',
+      emailVerified: fbUser.emailVerified,
+    };
+    setUserProfile(profile);
+
+    if (!fbUser.emailVerified) return;
+
+    const userDocRef = doc(db, 'users', fbUser.uid);
+    try {
+      const snap = await getDoc(userDocRef);
+      if (!snap.exists()) {
+        await setDoc(userDocRef, {
+          uid: fbUser.uid,
+          email: profile.email.slice(0, 254),
+          displayName: profile.displayName.slice(0, 120),
+          role: profile.role.slice(0, 120),
+          emailVerified: fbUser.emailVerified,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(userDocRef, {
+          email: profile.email.slice(0, 254),
+          displayName: profile.displayName.slice(0, 120),
+          emailVerified: fbUser.emailVerified,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const roadmapDocRef = doc(db, 'users', fbUser.uid, 'roadmaps', 'main');
+      const roadmapSnap = await getDoc(roadmapDocRef);
+      const localFlag = localStorage.getItem(`${ONBOARDING_DONE_PREFIX}${fbUser.uid}`) === '1';
+
+      if (roadmapSnap.exists()) {
+        const existingGoal = String(roadmapSnap.data()?.goal || '');
+        if (existingGoal && existingGoal !== DEFAULT_ROADMAP_CONFIG.goal) {
+          localStorage.setItem(`${ONBOARDING_DONE_PREFIX}${fbUser.uid}`, '1');
+          setOnboardingDone(true);
+        } else {
+          setOnboardingDone(localFlag);
+        }
+      } else {
+        // Yeni kullanıcı önce 2. adımda hedef seçer; roadmap o zaman oluşturulur.
+        setOnboardingDone(localFlag);
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+    }
+  }, []);
+
   // Firestore bağlantı testi & Auth listener
   useEffect(() => {
     void testFirestoreConnection();
@@ -184,84 +264,54 @@ export default function App() {
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       setFirebaseUser(fbUser);
       if (!fbUser) {
-        setUserProfile(null);
+        try {
+          const rawSession = localStorage.getItem(SESSION_STORAGE_KEY);
+          if (rawSession) {
+            const parsed = JSON.parse(rawSession) as LocalSession;
+            setLocalSession(parsed);
+            setUserProfile({
+              uid: 'guest',
+              email: parsed.email,
+              displayName: parsed.displayName,
+              role: 'Yerel Çalışma Alanı',
+              emailVerified: false,
+            });
+            setOnboardingDone(
+              localStorage.getItem(`${ONBOARDING_DONE_PREFIX}guest`) === '1'
+            );
+          } else {
+            setUserProfile(null);
+            setOnboardingDone(false);
+          }
+        } catch {
+          setUserProfile(null);
+          setOnboardingDone(false);
+        }
+        setAuthReady(true);
         return;
       }
 
-      const profile: UserProfile = {
-        uid: fbUser.uid,
-        email: fbUser.email || '',
-        displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Öğrenci',
-        role: 'Kişisel Gelişim & Planlama',
-        emailVerified: fbUser.emailVerified,
-      };
-      setUserProfile(profile);
-
-      if (!fbUser.emailVerified) return;
-
-      // Kullanıcı dokümanını oluştur/güncelle
-      const userDocRef = doc(db, 'users', fbUser.uid);
-      try {
-        const snap = await getDoc(userDocRef);
-        if (!snap.exists()) {
-          await setDoc(userDocRef, {
-            uid: fbUser.uid,
-            email: profile.email.slice(0, 254),
-            displayName: profile.displayName.slice(0, 120),
-            role: profile.role.slice(0, 120),
-            emailVerified: fbUser.emailVerified,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          await updateDoc(userDocRef, {
-            email: profile.email.slice(0, 254),
-            displayName: profile.displayName.slice(0, 120),
-            emailVerified: fbUser.emailVerified,
-            updatedAt: serverTimestamp(),
-          });
-        }
-
-        // Yol haritası ana yapılandırma dokümanını kontrol et
-        const roadmapDocRef = doc(db, 'users', fbUser.uid, 'roadmaps', 'main');
-        const roadmapSnap = await getDoc(roadmapDocRef);
-        if (!roadmapSnap.exists()) {
-          await setDoc(roadmapDocRef, {
-            ownerId: fbUser.uid,
-            ...DEFAULT_ROADMAP_CONFIG,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-
-          const batch = writeBatch(db);
-          for (const task of createInitialTasks(DEFAULT_DATE_KEY)) {
-            const tRef = doc(db, 'users', fbUser.uid, 'tasks', task.id);
-            batch.set(tRef, {
-              ownerId: fbUser.uid,
-              kind: task.kind,
-              dateKey: task.dateKey,
-              timeLabel: task.timeLabel,
-              title: task.title,
-              duration: task.duration,
-              durationMins: task.durationMins,
-              tag: task.tag,
-              resourceType: task.resourceType,
-              done: task.done,
-              source: task.source,
-              feedbackNote: task.feedbackNote,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-          await batch.commit();
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+      if (!fbUser.emailVerified) {
+        setUserProfile({
+          uid: fbUser.uid,
+          email: fbUser.email || '',
+          displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'Öğrenci',
+          role: 'Doğrulama Bekleniyor',
+          emailVerified: false,
+        });
+        setOnboardingDone(
+          localStorage.getItem(`${ONBOARDING_DONE_PREFIX}${fbUser.uid}`) === '1'
+        );
+        setAuthReady(true);
+        return;
       }
+
+      await syncVerifiedUserDocs(fbUser);
+      setAuthReady(true);
     });
 
     return () => unsubAuth();
-  }, []);
+  }, [syncVerifiedUserDocs]);
 
   // Firestore canlı abonelikleri (giriş yapıldığında)
   useEffect(() => {
@@ -374,7 +424,8 @@ export default function App() {
       if (firebaseUser && firebaseUser.emailVerified) {
         const ref = doc(db, 'users', firebaseUser.uid, 'roadmaps', 'main');
         try {
-          await updateDoc(ref, {
+          const existingSnap = await getDoc(ref);
+          const payload = {
             goal: nextConfig.goal.slice(0, 200),
             hours: Math.min(80, Math.max(1, nextConfig.hours)),
             style: nextConfig.style.slice(0, 80),
@@ -389,11 +440,20 @@ export default function App() {
             scenarios: nextConfig.scenarios,
             risks: nextConfig.risks.slice(0, 10),
             updatedAt: serverTimestamp(),
-          });
+          };
+          if (existingSnap.exists()) {
+            await updateDoc(ref, payload);
+          } else {
+            await setDoc(ref, {
+              ownerId: firebaseUser.uid,
+              ...payload,
+              createdAt: serverTimestamp(),
+            });
+          }
         } catch (err) {
           handleFirestoreError(
             err,
-            OperationType.UPDATE,
+            OperationType.WRITE,
             `users/${firebaseUser.uid}/roadmaps/main`
           );
         }
@@ -406,15 +466,168 @@ export default function App() {
   const handleGoogleSignIn = async () => {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
-      notify(`Hoş geldin ${cred.user.displayName || cred.user.email}! E-posta doğrulandı.`);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      setLocalSession(null);
+      notify(`Hoş geldin ${cred.user.displayName || cred.user.email}!`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google girişi tamamlanamadı.';
       notify(msg, true);
     }
   };
 
+  // E-posta & Şifre ile Giriş
+  const handleEmailSignIn = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; needsConsoleEnable?: boolean; error?: string }> => {
+    try {
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      setLocalSession(null);
+      if (cred.user.emailVerified) {
+        notify(`Tekrar hoş geldin ${cred.user.displayName || cred.user.email}!`);
+      }
+      return { ok: true };
+    } catch (err: unknown) {
+      const code = typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed') {
+        return {
+          ok: false,
+          needsConsoleEnable: true,
+          error: 'Bu projede E-posta/Şifre ile giriş henüz etkinleştirilmemiş.',
+        };
+      }
+      if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
+        return { ok: false, error: 'E-posta adresi veya şifre hatalı.' };
+      }
+      if (code === 'auth/too-many-requests') {
+        return { ok: false, error: 'Çok fazla deneme yapıldı. Lütfen biraz bekleyin.' };
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Giriş yapılamadı.',
+      };
+    }
+  };
+
+  // E-posta & Şifre ile Hesap Açma
+  const handleEmailSignUp = async (
+    displayName: string,
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; needsVerification?: boolean; needsConsoleEnable?: boolean; error?: string }> => {
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, password);
+      await updateProfile(cred.user, { displayName });
+      await sendEmailVerification(cred.user);
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      setLocalSession(null);
+      setUserProfile({
+        uid: cred.user.uid,
+        email: cred.user.email || email,
+        displayName,
+        role: 'Doğrulama Bekleniyor',
+        emailVerified: cred.user.emailVerified,
+      });
+      notify('Hesabınız açıldı! Doğrulama bağlantısı e-postanıza gönderildi.');
+      return { ok: true, needsVerification: !cred.user.emailVerified };
+    } catch (err: unknown) {
+      const code = typeof err === 'object' && err && 'code' in err ? String((err as { code: unknown }).code) : '';
+      if (code === 'auth/operation-not-allowed') {
+        return {
+          ok: false,
+          needsConsoleEnable: true,
+          error: 'Bu projede E-posta/Şifre ile kayıt henüz etkinleştirilmemiş.',
+        };
+      }
+      if (code === 'auth/email-already-in-use') {
+        return { ok: false, error: 'Bu e-posta adresi zaten kayıtlı. Giriş Yap sekmesini deneyin.' };
+      }
+      if (code === 'auth/weak-password') {
+        return { ok: false, error: 'Şifreniz en az 6 karakter olmalıdır.' };
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Hesap oluşturulamadı.',
+      };
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!auth.currentUser) return;
+    try {
+      await sendEmailVerification(auth.currentUser);
+      notify('Doğrulama bağlantısı tekrar gönderildi.');
+    } catch {
+      notify('Doğrulama e-postası gönderilemedi, lütfen biraz bekleyin.', true);
+    }
+  };
+
+  const handleCheckVerification = async () => {
+    if (!auth.currentUser) return;
+    await auth.currentUser.reload();
+    const refreshed = auth.currentUser;
+    if (refreshed.emailVerified) {
+      setFirebaseUser(refreshed);
+      await syncVerifiedUserDocs(refreshed);
+      notify('E-posta doğrulandı! Şimdi hedef seçimine geçebilirsiniz.');
+    } else {
+      notify('Henüz doğrulama tamamlanmamış. E-postanızdaki bağlantıya tıklayın.', true);
+    }
+  };
+
+  const handleContinueUnverifiedLocal = () => {
+    if (!firebaseUser) return;
+    const session: LocalSession = {
+      mode: 'unverified',
+      displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Öğrenci',
+      email: firebaseUser.email || '',
+    };
+    setLocalSession(session);
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    } catch {
+      // ignore storage error
+    }
+    notify('Yerel modda hedef seçimine geçildi.');
+  };
+
+  const handleContinueGuest = (displayName: string) => {
+    const session: LocalSession = {
+      mode: 'guest',
+      displayName: displayName || 'Öğrenci',
+      email: '',
+    };
+    setLocalSession(session);
+    setUserProfile({
+      uid: 'guest',
+      email: '',
+      displayName: session.displayName,
+      role: 'Yerel Çalışma Alanı',
+      emailVerified: false,
+    });
+    try {
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    } catch {
+      // ignore storage error
+    }
+    const alreadyDone = localStorage.getItem(`${ONBOARDING_DONE_PREFIX}guest`) === '1';
+    setOnboardingDone(alreadyDone);
+    notify(`Hoş geldin ${session.displayName}! Şimdi hedefini seçebilirsin.`);
+  };
+
   const handleSignOut = async () => {
-    await signOut(auth);
+    if (auth.currentUser) {
+      await signOut(auth);
+    }
+    setLocalSession(null);
+    setUserProfile(null);
+    setOnboardingDone(false);
+    try {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+    } catch {
+      // ignore storage error
+    }
     notify('Hesabınızdan çıkış yapıldı.');
   };
 
@@ -914,7 +1127,12 @@ export default function App() {
         title: t.title.slice(0, 240),
         duration: t.duration.slice(0, 40),
         durationMins: Math.min(600, Math.max(5, t.durationMins || 45)),
-        tag: style.split(' ')[0].slice(0, 40),
+        tag: style
+          .split(' + ')
+          .map((s) => s.trim().split(' ')[0])
+          .filter(Boolean)
+          .join(' · ')
+          .slice(0, 40),
         resourceType: 'Blok',
         done: false,
         source: 'ai' as const,
@@ -966,6 +1184,13 @@ export default function App() {
       }
     }
 
+    const identityKey = firebaseUser?.uid || 'guest';
+    try {
+      localStorage.setItem(`${ONBOARDING_DONE_PREFIX}${identityKey}`, '1');
+    } catch {
+      // ignore storage error
+    }
+    setOnboardingDone(true);
     setView('dashboard');
     notify(`Seçenek ${key} (${sc.title}) panoya aktarıldı!`);
   };
@@ -1023,19 +1248,31 @@ export default function App() {
 
   const handleResetLocal = async () => {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
+    const identityKey = firebaseUser?.uid || 'guest';
+    localStorage.removeItem(`${ONBOARDING_DONE_PREFIX}${identityKey}`);
     const initialTasks = createInitialTasks(DEFAULT_DATE_KEY);
     setConfig(DEFAULT_ROADMAP_CONFIG);
     setTasks(initialTasks);
     setFeedbackHistory([]);
     setSelectedDateKey(DEFAULT_DATE_KEY);
+    setOnboardingDone(false);
     if (firebaseUser && firebaseUser.emailVerified) {
       await persistConfig(DEFAULT_ROADMAP_CONFIG);
     }
-    notify('Plan ve ilerleme başlangıç durumuna sıfırlandı.');
+    notify('Plan sıfırlandı. Şimdi yeni bir hedef seçebilirsiniz.');
   };
 
   const activePlant = BOTANICAL_SPECIES[config.activePlantIndex] || BOTANICAL_SPECIES[0];
   const stageInfo = getGrowthStageInfo(config.activePlantGrowth);
+
+  const hasEnteredAuth = Boolean(
+    (firebaseUser && (firebaseUser.emailVerified || localSession?.mode === 'unverified')) ||
+      localSession?.mode === 'guest'
+  );
+  const unverifiedEmail =
+    firebaseUser && !firebaseUser.emailVerified && localSession?.mode !== 'unverified'
+      ? firebaseUser.email || 'E-posta adresiniz'
+      : null;
 
   return (
     <div className="min-h-screen bg-vanilla text-lagoon">
@@ -1092,28 +1329,78 @@ export default function App() {
         }}
       />
 
-      {/* Mobil Üst Çubuk */}
-      <header className="lg:hidden bg-lagoon text-vanilla px-4 py-3 flex items-center justify-between sticky top-0 z-40">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-blush text-lagoon flex items-center justify-center">
-            <Sprout className="w-5 h-5" />
+      {/* EKRAN AKIŞI: 1) GİRİŞ / HESAP AÇMA -> 2) HEDEF SEÇİMİ -> 3) ANA PANO */}
+      {!authReady ? (
+        <div className="min-h-screen flex items-center justify-center p-6">
+          <div className="flex items-center gap-3 text-sm font-display font-bold text-lagoon">
+            <Loader2 className="w-5 h-5 animate-spin text-rosewood" />
+            <span>Oturum kontrol ediliyor...</span>
           </div>
-          <span className="font-display font-bold text-sm tracking-tight whitespace-nowrap">
-            Yol Haritam
-          </span>
         </div>
-        <button
-          type="button"
-          onClick={() => setMobileMenuOpen((v) => !v)}
-          className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer"
-          aria-label="Menüyü aç"
-        >
-          {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
-      </header>
+      ) : !hasEnteredAuth ? (
+        <AuthOnboardingScreen
+          stage="auth"
+          user={userProfile}
+          unverifiedEmail={unverifiedEmail}
+          config={config}
+          userApiKey={userApiKey}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onResendVerification={handleResendVerification}
+          onCheckVerification={handleCheckVerification}
+          onContinueUnverifiedLocal={handleContinueUnverifiedLocal}
+          onContinueGuest={handleContinueGuest}
+          onSignOutToAuth={handleSignOut}
+          onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+          onUpdateGeneratedPlan={handleUpdateGeneratedPlan}
+          onCompleteGoalSetup={handleApplyScenario}
+          onNotify={notify}
+        />
+      ) : !onboardingDone ? (
+        <AuthOnboardingScreen
+          stage="goal"
+          user={userProfile}
+          unverifiedEmail={null}
+          config={config}
+          userApiKey={userApiKey}
+          onGoogleSignIn={handleGoogleSignIn}
+          onEmailSignIn={handleEmailSignIn}
+          onEmailSignUp={handleEmailSignUp}
+          onResendVerification={handleResendVerification}
+          onCheckVerification={handleCheckVerification}
+          onContinueUnverifiedLocal={handleContinueUnverifiedLocal}
+          onContinueGuest={handleContinueGuest}
+          onSignOutToAuth={handleSignOut}
+          onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
+          onUpdateGeneratedPlan={handleUpdateGeneratedPlan}
+          onCompleteGoalSetup={handleApplyScenario}
+          onNotify={notify}
+        />
+      ) : (
+        <>
+          {/* Mobil Üst Çubuk */}
+          <header className="lg:hidden bg-lagoon text-vanilla px-4 py-3 flex items-center justify-between sticky top-0 z-40">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-blush text-lagoon flex items-center justify-center">
+                <Sprout className="w-5 h-5" />
+              </div>
+              <span className="font-display font-bold text-sm tracking-tight whitespace-nowrap">
+                Yol Haritam
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 transition cursor-pointer"
+              aria-label="Menüyü aç"
+            >
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </header>
 
-      {/* ANA 3 SÜTUNLU BENTO KAPSAYICISI */}
-      <div className="max-w-[1540px] mx-auto p-3 sm:p-5 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-screen">
+          {/* ANA 3 SÜTUNLU BENTO KAPSAYICISI */}
+          <div className="max-w-[1540px] mx-auto p-3 sm:p-5 lg:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 min-h-screen">
         {/* SOL KENAR ÇUBUĞU */}
         <aside
           className={`${
@@ -1295,14 +1582,24 @@ export default function App() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleResetLocal}
-              className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-rosewood/25 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer border border-white/10"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>İlerlemeyi Sıfırla</span>
-            </button>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleResetLocal}
+                className="py-2 px-2.5 rounded-xl bg-white/5 hover:bg-rosewood/25 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1 transition cursor-pointer border border-white/10 whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                <span>Sıfırla</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="py-2 px-2.5 rounded-xl bg-white/5 hover:bg-white/15 text-misty hover:text-vanilla text-[11px] font-display font-semibold flex items-center justify-center gap-1 transition cursor-pointer border border-white/10 whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span>Çıkış Yap</span>
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -1347,7 +1644,9 @@ export default function App() {
         {view === 'sera' && (
           <SeraView config={config} onBackToDashboard={() => setView('dashboard')} />
         )}
-      </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
