@@ -21,7 +21,8 @@ import {
 import {
   checkEmailInBrowser,
   ClientApiError,
-  hasEffectiveApiKey,
+  hasUserApiKey,
+  MISSING_API_KEY_MESSAGE,
   scanEmailWithGemini,
 } from '../services/clientServices';
 
@@ -98,8 +99,8 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
       onNotify('Lütfen kontrol edilecek e-posta başlığı veya metni girin.', true);
       return;
     }
-    if (!hasEffectiveApiKey(userApiKey)) {
-      onNotify('Hızlı AI e-posta taraması için kendi Gemini API anahtarınızı girin.', true);
+    if (!hasUserApiKey(userApiKey)) {
+      onNotify(MISSING_API_KEY_MESSAGE, true);
       onOpenApiKeyModal();
       return;
     }
@@ -362,7 +363,7 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
                   >
                     <KeyRound className="w-3 h-3" />
                     <span>
-                      {hasEffectiveApiKey(userApiKey) ? 'API Anahtarını Değiştir' : 'API Anahtarı Gir'}
+                      {hasUserApiKey(userApiKey) ? 'API Anahtarını Değiştir' : 'API Anahtarı Gir'}
                     </span>
                   </button>
                 </div>

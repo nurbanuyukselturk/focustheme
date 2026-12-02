@@ -17,7 +17,8 @@ import { RiskItem, RoadmapConfig, ScenarioKey, ScenarioPlan } from '../types';
 import {
   ClientApiError,
   generateRoadmapWithGemini,
-  hasEffectiveApiKey,
+  hasUserApiKey,
+  MISSING_API_KEY_MESSAGE,
 } from '../services/clientServices';
 
 interface BuilderViewProps {
@@ -88,8 +89,8 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
       return;
     }
 
-    if (!hasEffectiveApiKey(userApiKey)) {
-      onNotify('Yol haritası üretmek için önce kendi Gemini API anahtarınızı girin.', true);
+    if (!hasUserApiKey(userApiKey)) {
+      onNotify(MISSING_API_KEY_MESSAGE, true);
       onOpenApiKeyModal();
       return;
     }
@@ -261,7 +262,7 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>
-                  {hasEffectiveApiKey(userApiKey)
+                  {hasUserApiKey(userApiKey)
                     ? 'API Anahtarını Değiştir'
                     : 'Kendi API Anahtarını Gir'}
                 </span>

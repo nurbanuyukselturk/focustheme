@@ -75,8 +75,8 @@ import { ApiKeyModal } from './components/ApiKeyModal';
 import { AuthOnboardingScreen } from './components/AuthOnboardingScreen';
 import {
   ClientApiError,
-  getApiKeySource,
-  hasEffectiveApiKey,
+  hasUserApiKey,
+  MISSING_API_KEY_MESSAGE,
   revisePlanWithGemini,
 } from './services/clientServices';
 
@@ -923,8 +923,8 @@ export default function App() {
   const handleApplyAiFeedback = async (
     feedbackText: string
   ): Promise<{ reply: string; durationMs: number } | null> => {
-    if (!hasEffectiveApiKey(userApiKey)) {
-      notify('AI geri bildirimi için önce kendi Gemini API anahtarınızı girin.', true);
+    if (!hasUserApiKey(userApiKey)) {
+      notify(MISSING_API_KEY_MESSAGE, true);
       setApiKeyModalOpen(true);
       return null;
     }
@@ -1300,8 +1300,7 @@ export default function App() {
 
   const activePlant = BOTANICAL_SPECIES[config.activePlantIndex] || BOTANICAL_SPECIES[0];
   const stageInfo = getGrowthStageInfo(config.activePlantGrowth);
-  const apiKeyReady = hasEffectiveApiKey(userApiKey);
-  const apiKeySource = getApiKeySource(userApiKey);
+  const apiKeyReady = hasUserApiKey(userApiKey);
 
   const hasEnteredAuth = Boolean(
     (firebaseUser && (firebaseUser.emailVerified || localSession?.mode === 'unverified')) ||
@@ -1616,11 +1615,7 @@ export default function App() {
                 <span>API Anahtarım</span>
               </span>
               <span className={apiKeyReady ? 'text-sage' : 'text-blush'}>
-                {apiKeySource === 'user'
-                  ? 'Girildi'
-                  : apiKeySource === 'env'
-                  ? 'Ortam Anahtarı'
-                  : 'Gerekli'}
+                {apiKeyReady ? 'Girildi' : 'Gerekli'}
               </span>
             </button>
 

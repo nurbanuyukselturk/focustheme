@@ -10,9 +10,8 @@ import {
 
 const MODEL_NAME = 'gemini-4-hydrogen';
 
-export const ENV_GEMINI_API_KEY: string = (
-  (import.meta.env.VITE_GEMINI_API_KEY as string | undefined) || ''
-).trim();
+export const MISSING_API_KEY_MESSAGE =
+  'AI özelliklerini kullanmak için kendi Gemini API anahtarınızı girin, buradan ücretsiz alabilirsiniz: https://aistudio.google.com/apikey';
 
 export type ClientApiErrorCode =
   | 'API_KEY_REQUIRED'
@@ -31,29 +30,14 @@ export class ClientApiError extends Error {
   }
 }
 
-export function resolveEffectiveApiKey(userApiKey?: string): string {
-  const custom = typeof userApiKey === 'string' ? userApiKey.trim() : '';
-  if (custom) return custom;
-  return ENV_GEMINI_API_KEY;
-}
-
-export function hasEffectiveApiKey(userApiKey?: string): boolean {
-  return Boolean(resolveEffectiveApiKey(userApiKey));
-}
-
-export function getApiKeySource(userApiKey?: string): 'user' | 'env' | 'none' {
-  if (typeof userApiKey === 'string' && userApiKey.trim()) return 'user';
-  if (ENV_GEMINI_API_KEY) return 'env';
-  return 'none';
+export function hasUserApiKey(userApiKey?: string): boolean {
+  return typeof userApiKey === 'string' && userApiKey.trim().length > 0;
 }
 
 function getBrowserGeminiClient(userApiKey?: string): GoogleGenAI {
-  const apiKey = resolveEffectiveApiKey(userApiKey);
+  const apiKey = typeof userApiKey === 'string' ? userApiKey.trim() : '';
   if (!apiKey || apiKey.length > 256 || /\s/.test(apiKey)) {
-    throw new ClientApiError(
-      'AI özellikleri için tarayıcıdan kendi Gemini API anahtarınızı girin veya VITE_GEMINI_API_KEY tanımlayın.',
-      'API_KEY_REQUIRED'
-    );
+    throw new ClientApiError(MISSING_API_KEY_MESSAGE, 'API_KEY_REQUIRED');
   }
   return new GoogleGenAI({ apiKey });
 }

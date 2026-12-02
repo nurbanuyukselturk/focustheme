@@ -31,7 +31,8 @@ import {
   checkEmailInBrowser,
   ClientApiError,
   generateRoadmapWithGemini,
-  hasEffectiveApiKey,
+  hasUserApiKey,
+  MISSING_API_KEY_MESSAGE,
 } from '../services/clientServices';
 
 export type OnboardingStage = 'auth' | 'goal';
@@ -242,8 +243,8 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
       onNotify('Lütfen önce hedefini veya projeni yaz.', true);
       return;
     }
-    if (!hasEffectiveApiKey(userApiKey)) {
-      onNotify('AI ile özel strateji üretmek için kendi Gemini API anahtarını gir.', true);
+    if (!hasUserApiKey(userApiKey)) {
+      onNotify(MISSING_API_KEY_MESSAGE, true);
       onOpenApiKeyModal();
       return;
     }
@@ -334,7 +335,7 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
                 className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-display font-semibold text-vanilla flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <KeyRound className="w-3.5 h-3.5 text-blush" />
-                <span>{hasEffectiveApiKey(userApiKey) ? 'API Hazır' : 'API Anahtarı'}</span>
+                <span>{hasUserApiKey(userApiKey) ? 'API Hazır' : 'API Anahtarı'}</span>
               </button>
             </div>
 
