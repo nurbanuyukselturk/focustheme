@@ -18,6 +18,12 @@ import {
   ExtractedEmailTask,
   UserProfile,
 } from '../types';
+import {
+  checkEmailInBrowser,
+  ClientApiError,
+  hasEffectiveApiKey,
+  scanEmailWithGemini,
+} from '../services/clientServices';
 
 interface EmailControlModalProps {
   open: boolean;
@@ -28,7 +34,7 @@ interface EmailControlModalProps {
   userApiKey: string;
   onOpenApiKeyModal: () => void;
   onClose: () => void;
-  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignIn: () => Promise<unknown>;
   onSignOut: () => Promise<void>;
   onAddScannedTasks: (tasks: ExtractedEmailTask[], summary: string) => void;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -77,12 +83,7 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
     setCheckingEmail(true);
     setCheckResult(null);
     try {
-      const res = await fetch('/api/email/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailInput.trim() }),
-      });
-      const data: EmailCheckResult = await res.json();
+      const data = await checkEmailInBrowser(emailInput.trim());
       setCheckResult(data);
     } catch {
       onNotify('E-posta kontrol isteği başarısız oldu.', true);
@@ -97,7 +98,7 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
       onNotify('Lütfen kontrol edilecek e-posta başlığı veya metni girin.', true);
       return;
     }
-    if (!userApiKey) {
+    if (!hasEffectiveApiKey(userApiKey)) {
       onNotify('Hızlı AI e-posta taraması için kendi Gemini API anahtarınızı girin.', true);
       onOpenApiKeyModal();
       return;
@@ -106,34 +107,25 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
     setScanResult(null);
     setAddedIndices([]);
     try {
-      const res = await fetch('/api/ai/email-scan', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-gemini-api-key': userApiKey,
-        },
-        body: JSON.stringify({
+      const data = await scanEmailWithGemini(
+        {
           subject: mailSubject.trim(),
           body: mailBody.trim(),
           goal: activeGoal,
           dateKey: selectedDateKey,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onNotify(data.error || 'E-posta analizi yapılamadı.', true);
-        if (
-          res.status === 401 ||
-          data.code === 'API_KEY_REQUIRED' ||
-          data.code === 'API_KEY_INVALID'
-        ) {
-          onOpenApiKeyModal();
-        }
-        return;
+        },
+        userApiKey
+      );
+      setScanResult(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'E-posta analizi yapılamadı.';
+      onNotify(msg, true);
+      if (
+        err instanceof ClientApiError &&
+        (err.code === 'API_KEY_REQUIRED' || err.code === 'API_KEY_INVALID')
+      ) {
+        onOpenApiKeyModal();
       }
-      setScanResult(data as EmailScanResult);
-    } catch {
-      onNotify('Sunucu ile bağlantı kurulamadı.', true);
     } finally {
       setScanningMail(false);
     }
@@ -369,7 +361,9 @@ export const EmailControlModal: React.FC<EmailControlModalProps> = ({
                     className="inline-flex items-center gap-1 font-display font-bold text-rosewood underline cursor-pointer whitespace-nowrap"
                   >
                     <KeyRound className="w-3 h-3" />
-                    <span>{userApiKey ? 'API Anahtarını Değiştir' : 'API Anahtarı Gir'}</span>
+                    <span>
+                      {hasEffectiveApiKey(userApiKey) ? 'API Anahtarını Değiştir' : 'API Anahtarı Gir'}
+                    </span>
                   </button>
                 </div>
                 <button

@@ -27,6 +27,12 @@ import {
   ScenarioPlan,
   UserProfile,
 } from '../types';
+import {
+  checkEmailInBrowser,
+  ClientApiError,
+  generateRoadmapWithGemini,
+  hasEffectiveApiKey,
+} from '../services/clientServices';
 
 export type OnboardingStage = 'auth' | 'goal';
 
@@ -36,7 +42,7 @@ interface AuthOnboardingScreenProps {
   unverifiedEmail: string | null;
   config: RoadmapConfig;
   userApiKey: string;
-  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignIn: () => Promise<{ ok: boolean; error?: string; needsDomainGuide?: boolean }>;
   onEmailSignIn: (email: string, password: string) => Promise<{ ok: boolean; needsConsoleEnable?: boolean; error?: string }>;
   onEmailSignUp: (
     displayName: string,
@@ -116,6 +122,7 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [showConsoleGuide, setShowConsoleGuide] = useState(false);
+  const [showDomainGuide, setShowDomainGuide] = useState(false);
   const [emailCheck, setEmailCheck] = useState<EmailCheckResult | null>(null);
   const [checkingEmail, setCheckingEmail] = useState(false);
 
@@ -158,12 +165,7 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
     if (!clean) return;
     setCheckingEmail(true);
     try {
-      const res = await fetch('/api/email/check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: clean }),
-      });
-      const data: EmailCheckResult = await res.json();
+      const data = await checkEmailInBrowser(clean);
       setEmailCheck(data);
     } catch {
       // ignore passive check failure
@@ -175,9 +177,14 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
   const handleGoogleClick = async () => {
     setAuthError(null);
     setShowConsoleGuide(false);
+    setShowDomainGuide(false);
     setGoogleLoading(true);
     try {
-      await onGoogleSignIn();
+      const res = await onGoogleSignIn();
+      if (!res.ok) {
+        setAuthError(res.error || 'Google ile giriş tamamlanamadı.');
+        if (res.needsDomainGuide) setShowDomainGuide(true);
+      }
     } finally {
       setGoogleLoading(false);
     }
@@ -235,7 +242,7 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
       onNotify('Lütfen önce hedefini veya projeni yaz.', true);
       return;
     }
-    if (!userApiKey) {
+    if (!hasEffectiveApiKey(userApiKey)) {
       onNotify('AI ile özel strateji üretmek için kendi Gemini API anahtarını gir.', true);
       onOpenApiKeyModal();
       return;
@@ -243,31 +250,15 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
 
     setGeneratingAi(true);
     try {
-      const res = await fetch('/api/ai/roadmap', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-gemini-api-key': userApiKey,
-        },
-        body: JSON.stringify({
+      const data = await generateRoadmapWithGemini(
+        {
           goal: cleanGoal,
           hours,
           style,
           constraints: constraints.trim() || 'Özel kısıt yok.',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onNotify(data.error || 'Stratejiler üretilemedi.', true);
-        if (
-          res.status === 401 ||
-          data.code === 'API_KEY_REQUIRED' ||
-          data.code === 'API_KEY_INVALID'
-        ) {
-          onOpenApiKeyModal();
-        }
-        return;
-      }
+        },
+        userApiKey
+      );
 
       await onUpdateGeneratedPlan(
         cleanGoal,
@@ -281,8 +272,15 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
       onNotify(
         `Hedefine özel 3 strateji ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}oluşturuldu!`
       );
-    } catch {
-      onNotify('Sunucuya bağlanılamadı.', true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Stratejiler üretilemedi.';
+      onNotify(msg, true);
+      if (
+        err instanceof ClientApiError &&
+        (err.code === 'API_KEY_REQUIRED' || err.code === 'API_KEY_INVALID')
+      ) {
+        onOpenApiKeyModal();
+      }
     } finally {
       setGeneratingAi(false);
     }
@@ -336,7 +334,7 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
                 className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-display font-semibold text-vanilla flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
               >
                 <KeyRound className="w-3.5 h-3.5 text-blush" />
-                <span>{userApiKey ? 'API Hazır' : 'API Anahtarı'}</span>
+                <span>{hasEffectiveApiKey(userApiKey) ? 'API Hazır' : 'API Anahtarı'}</span>
               </button>
             </div>
 
@@ -640,6 +638,13 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
                             Firebase Console &gt; Authentication &gt; Sign-in method bölümünden{' '}
                             <strong>E-posta/Şifre</strong> sağlayıcısını etkinleştirebilir veya yukarıdaki{' '}
                             <strong>Google ile Giriş</strong> butonunu ya da aşağıdaki yerel modu kullanabilirsin.
+                          </p>
+                        )}
+                        {showDomainGuide && (
+                          <p className="text-[11px] text-lagoon/80 pl-6 leading-relaxed">
+                            Firebase Console &gt; Authentication &gt; Settings &gt; Authorized domains
+                            bölümüne bu alan adını ekleyebilir veya hemen aşağıdaki{' '}
+                            <strong>Yerel Modda Devam Et</strong> seçeneğini kullanabilirsin.
                           </p>
                         )}
                       </div>

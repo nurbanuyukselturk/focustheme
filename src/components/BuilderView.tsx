@@ -14,6 +14,11 @@ import {
   Wand2,
 } from 'lucide-react';
 import { RiskItem, RoadmapConfig, ScenarioKey, ScenarioPlan } from '../types';
+import {
+  ClientApiError,
+  generateRoadmapWithGemini,
+  hasEffectiveApiKey,
+} from '../services/clientServices';
 
 interface BuilderViewProps {
   config: RoadmapConfig;
@@ -83,7 +88,7 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
       return;
     }
 
-    if (!userApiKey) {
+    if (!hasEffectiveApiKey(userApiKey)) {
       onNotify('Yol haritası üretmek için önce kendi Gemini API anahtarınızı girin.', true);
       onOpenApiKeyModal();
       return;
@@ -91,31 +96,15 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
 
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/roadmap', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-gemini-api-key': userApiKey,
-        },
-        body: JSON.stringify({
+      const data = await generateRoadmapWithGemini(
+        {
           goal: cleanGoal,
           hours,
           style,
           constraints: constraints.trim() || 'Özel kısıt yok.',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        onNotify(data.error || 'Yol haritası üretilemedi.', true);
-        if (
-          res.status === 401 ||
-          data.code === 'API_KEY_REQUIRED' ||
-          data.code === 'API_KEY_INVALID'
-        ) {
-          onOpenApiKeyModal();
-        }
-        return;
-      }
+        },
+        userApiKey
+      );
 
       onUpdateGeneratedPlan(
         cleanGoal,
@@ -129,8 +118,15 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
       onNotify(
         `3 strateji ve risk analizi ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}üretildi!`
       );
-    } catch {
-      onNotify('Sunucuya bağlanılamadı.', true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Yol haritası üretilemedi.';
+      onNotify(msg, true);
+      if (
+        err instanceof ClientApiError &&
+        (err.code === 'API_KEY_REQUIRED' || err.code === 'API_KEY_INVALID')
+      ) {
+        onOpenApiKeyModal();
+      }
     } finally {
       setLoading(false);
     }
@@ -265,7 +261,9 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>
-                  {userApiKey ? 'API Anahtarını Değiştir' : 'Kendi API Anahtarını Gir'}
+                  {hasEffectiveApiKey(userApiKey)
+                    ? 'API Anahtarını Değiştir'
+                    : 'Kendi API Anahtarını Gir'}
                 </span>
               </button>
             </div>

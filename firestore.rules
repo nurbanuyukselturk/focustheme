@@ -128,7 +128,7 @@ service cloud.firestore {
       allow delete: if isVerifiedOwner(userId) && isValidId(userId);
 
       match /roadmaps/{roadmapId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(roadmapId) && existing().ownerId == request.auth.uid;
+        allow get: if isVerifiedOwner(userId) && isValidId(roadmapId) && (resource == null || existing().ownerId == request.auth.uid);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
           && isValidId(roadmapId)
@@ -152,7 +152,7 @@ service cloud.firestore {
       }
 
       match /tasks/{taskId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(taskId) && existing().ownerId == request.auth.uid;
+        allow get: if isVerifiedOwner(userId) && isValidId(taskId) && (resource == null || existing().ownerId == request.auth.uid);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
           && isValidId(taskId)
@@ -175,7 +175,7 @@ service cloud.firestore {
       }
 
       match /feedbackLogs/{logId} {
-        allow get: if isVerifiedOwner(userId) && isValidId(logId) && existing().ownerId == request.auth.uid;
+        allow get: if isVerifiedOwner(userId) && isValidId(logId) && (resource == null || existing().ownerId == request.auth.uid);
         allow list: if isVerifiedOwner(userId) && existing().ownerId == request.auth.uid;
         allow create: if isVerifiedOwner(userId)
           && isValidId(logId)

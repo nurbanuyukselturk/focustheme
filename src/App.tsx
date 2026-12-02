@@ -33,7 +33,6 @@ import {
   doc,
   getDoc,
   onSnapshot,
-  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -74,6 +73,12 @@ import { EmailControlModal } from './components/EmailControlModal';
 import { ExportModal } from './components/ExportModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { AuthOnboardingScreen } from './components/AuthOnboardingScreen';
+import {
+  ClientApiError,
+  getApiKeySource,
+  hasEffectiveApiKey,
+  revisePlanWithGemini,
+} from './services/clientServices';
 
 const LOCAL_STORAGE_KEY = 'akilli_yol_haritasi_v3';
 const BYOK_STORAGE_KEY = 'byok_gemini_api_key';
@@ -306,12 +311,18 @@ export default function App() {
         return;
       }
 
-      await syncVerifiedUserDocs(fbUser);
-      setAuthReady(true);
+      try {
+        await syncVerifiedUserDocs(fbUser);
+      } catch (err) {
+        console.error('Auth sync error:', err);
+        notify('Bulut profili senkronize edilirken sorun oluştu, tekrar deneyin.', true);
+      } finally {
+        setAuthReady(true);
+      }
     });
 
     return () => unsubAuth();
-  }, [syncVerifiedUserDocs]);
+  }, [syncVerifiedUserDocs, notify]);
 
   // Firestore canlı abonelikleri (giriş yapıldığında)
   useEffect(() => {
@@ -325,8 +336,7 @@ export default function App() {
     );
     const logsQuery = query(
       collection(db, 'users', uid, 'feedbackLogs'),
-      where('ownerId', '==', uid),
-      orderBy('createdAt', 'desc')
+      where('ownerId', '==', uid)
     );
 
     const unsubRoadmap = onSnapshot(
@@ -386,19 +396,26 @@ export default function App() {
     const unsubLogs = onSnapshot(
       logsQuery,
       (snap) => {
-        const logs: FeedbackEntry[] = snap.docs.map((d) => {
+        const logsWithTime = snap.docs.map((d) => {
           const data = d.data();
+          const ts = data.createdAt as { toMillis?: () => number } | undefined;
+          const ms = ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 0;
           return {
-            id: d.id,
-            userPrompt: String(data.userPrompt || ''),
-            aiReply: String(data.aiReply || ''),
-            feedbackSummary: String(data.aiReply || ''),
-            affectedCount: Number(data.affectedCount || 0),
-            dateKey: String(data.dateKey || DEFAULT_DATE_KEY),
-            durationMs: 0,
-            createdAtIso: new Date().toISOString(),
+            ms,
+            entry: {
+              id: d.id,
+              userPrompt: String(data.userPrompt || ''),
+              aiReply: String(data.aiReply || ''),
+              feedbackSummary: String(data.aiReply || ''),
+              affectedCount: Number(data.affectedCount || 0),
+              dateKey: String(data.dateKey || DEFAULT_DATE_KEY),
+              durationMs: 0,
+              createdAtIso: ms ? new Date(ms).toISOString() : new Date().toISOString(),
+            } as FeedbackEntry,
           };
         });
+        logsWithTime.sort((a, b) => b.ms - a.ms);
+        const logs = logsWithTime.map((item) => item.entry);
         setFeedbackHistory((prev) => {
           if (logs.length === 0) return prev;
           return logs.map((l) => {
@@ -463,15 +480,41 @@ export default function App() {
   );
 
   // Google ile Giriş & E-posta Doğrulama
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (): Promise<{
+    ok: boolean;
+    error?: string;
+    needsDomainGuide?: boolean;
+  }> => {
     try {
       const cred = await signInWithPopup(auth, googleProvider);
       localStorage.removeItem(SESSION_STORAGE_KEY);
       setLocalSession(null);
+      await syncVerifiedUserDocs(cred.user);
       notify(`Hoş geldin ${cred.user.displayName || cred.user.email}!`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google girişi tamamlanamadı.';
+      return { ok: true };
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      let msg = err instanceof Error ? err.message : 'Google girişi tamamlanamadı.';
+      let needsDomainGuide = false;
+
+      if (code === 'auth/popup-blocked') {
+        msg = 'Tarayıcınız Google açılır penceresini (popup) engelledi. Adres çubuğundan açılır pencerelere izin verip tekrar deneyin.';
+      } else if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        msg = 'Google giriş penceresi tamamlanmadan kapatıldı. Tekrar deneyebilirsiniz.';
+      } else if (code === 'auth/unauthorized-domain') {
+        needsDomainGuide = true;
+        msg = `Bu alan adı (${window.location.hostname}) Firebase Google Giriş yetkili alan adları listesinde bulunmuyor.`;
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'Firebase Console Authentication bölümünde Google ile giriş sağlayıcısı etkin değil.';
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Ağ bağlantısı hatası oluştu. İnternet bağlantınızı kontrol edin.';
+      }
+
       notify(msg, true);
+      return { ok: false, error: msg, needsDomainGuide };
     }
   };
 
@@ -878,7 +921,7 @@ export default function App() {
   const handleApplyAiFeedback = async (
     feedbackText: string
   ): Promise<{ reply: string; durationMs: number } | null> => {
-    if (!userApiKey) {
+    if (!hasEffectiveApiKey(userApiKey)) {
       notify('AI geri bildirimi için önce kendi Gemini API anahtarınızı girin.', true);
       setApiKeyModalOpen(true);
       return null;
@@ -891,13 +934,8 @@ export default function App() {
     const resources = tasks.filter((t) => t.kind === 'resource');
 
     try {
-      const res = await fetch('/api/ai/revise', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-gemini-api-key': userApiKey,
-        },
-        body: JSON.stringify({
+      const data = await revisePlanWithGemini(
+        {
           feedback: feedbackText,
           goal: config.goal,
           style: config.style,
@@ -905,20 +943,9 @@ export default function App() {
           currentTasks: currentDaily,
           weeklyTasks: weekly,
           resources,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        notify(data.error || 'AI geri bildirimi işlenemedi.', true);
-        if (
-          res.status === 401 ||
-          data.code === 'API_KEY_REQUIRED' ||
-          data.code === 'API_KEY_INVALID'
-        ) {
-          setApiKeyModalOpen(true);
-        }
-        return null;
-      }
+        },
+        userApiKey
+      );
 
       const newDaily: RoadmapTask[] = (data.updatedDailyTasks || []).map(
         (t: {
@@ -1061,8 +1088,15 @@ export default function App() {
 
       notify(`Geri bildiriminiz ${fbEntry.durationMs} ms içinde programa uygulandı!`);
       return { reply: data.reply, durationMs: fbEntry.durationMs };
-    } catch {
-      notify('AI geri bildirim sunucusuna bağlanılamadı.', true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI geri bildirimi işlenemedi.';
+      notify(msg, true);
+      if (
+        err instanceof ClientApiError &&
+        (err.code === 'API_KEY_REQUIRED' || err.code === 'API_KEY_INVALID')
+      ) {
+        setApiKeyModalOpen(true);
+      }
       return null;
     }
   };
@@ -1264,6 +1298,8 @@ export default function App() {
 
   const activePlant = BOTANICAL_SPECIES[config.activePlantIndex] || BOTANICAL_SPECIES[0];
   const stageInfo = getGrowthStageInfo(config.activePlantGrowth);
+  const apiKeyReady = hasEffectiveApiKey(userApiKey);
+  const apiKeySource = getApiKeySource(userApiKey);
 
   const hasEnteredAuth = Boolean(
     (firebaseUser && (firebaseUser.emailVerified || localSession?.mode === 'unverified')) ||
@@ -1568,7 +1604,7 @@ export default function App() {
                 setMobileMenuOpen(false);
               }}
               className={`w-full py-2 px-3 rounded-xl text-[11px] font-display font-semibold flex items-center justify-between gap-2 transition cursor-pointer border whitespace-nowrap ${
-                userApiKey
+                apiKeyReady
                   ? 'bg-white/5 hover:bg-white/10 text-vanilla border-white/15'
                   : 'bg-blush/20 hover:bg-blush/30 text-blush border-blush/40'
               }`}
@@ -1577,8 +1613,12 @@ export default function App() {
                 <KeyRound className="w-3.5 h-3.5 shrink-0" />
                 <span>API Anahtarım</span>
               </span>
-              <span className={userApiKey ? 'text-sage' : 'text-blush'}>
-                {userApiKey ? 'Girildi' : 'Gerekli'}
+              <span className={apiKeyReady ? 'text-sage' : 'text-blush'}>
+                {apiKeySource === 'user'
+                  ? 'Girildi'
+                  : apiKeySource === 'env'
+                  ? 'Ortam Anahtarı'
+                  : 'Gerekli'}
               </span>
             </button>
 
@@ -1611,7 +1651,7 @@ export default function App() {
             tasks={tasks}
             feedbackHistory={feedbackHistory}
             selectedDateKey={selectedDateKey}
-            hasApiKey={Boolean(userApiKey)}
+            hasApiKey={apiKeyReady}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onSelectDateKey={setSelectedDateKey}
             onToggleTask={handleToggleTask}

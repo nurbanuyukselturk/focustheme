@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, ShieldCheck, Trash2, X } from 'lucide-react';
+import { ENV_GEMINI_API_KEY } from '../services/clientServices';
 
 interface ApiKeyModalProps {
   open: boolean;
@@ -18,6 +19,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
 }) => {
   const [inputKey, setInputKey] = useState(currentKey);
   const [showKey, setShowKey] = useState(false);
+  const hasEnvFallback = Boolean(ENV_GEMINI_API_KEY);
 
   useEffect(() => {
     if (open) {
@@ -46,10 +48,10 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             </div>
             <div>
               <h3 className="font-display font-bold text-base text-lagoon">
-                Kendi Gemini API Anahtarın
+                Gemini API Anahtarı (Tarayıcı)
               </h3>
               <p className="text-xs text-lagoon/65">
-                Herkes kendi anahtarıyla AI özelliklerini kullanır
+                AI istekleri doğrudan tarayıcıdan Gemini API&apos;ye gider
               </p>
             </div>
           </div>
@@ -64,9 +66,17 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+          {hasEnvFallback && !currentKey && (
+            <div className="p-3 rounded-2xl bg-sage/25 border border-sage/60 text-xs text-lagoon">
+              <strong className="font-display">Ortam Anahtarı Aktif:</strong>{' '}
+              Dağıtım sırasında tanımlanan <code className="font-mono">VITE_GEMINI_API_KEY</code> şu an
+              kullanılıyor. İstersen aşağıdan kendi kişisel anahtarınla üzerine yazabilirsin.
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-bold text-lagoon mb-1.5">
-              Gemini API Anahtarı *
+              Kendi Gemini API Anahtarın *
             </label>
             <div className="relative">
               <input
@@ -93,12 +103,13 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
             <ShieldCheck className="w-4 h-4 text-sage shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p>
-                Anahtarınız yalnızca <strong>kendi tarayıcınızda</strong> saklanır;
-                veritabanına veya sunucu kayıtlarına yazılmaz.
+                Buraya girdiğiniz anahtar yalnızca <strong>kendi tarayıcınızda</strong> (localStorage)
+                saklanır ve harici bir backend sunucusuna gönderilmez.
               </p>
               <p className="text-[11px] text-lagoon/65">
-                Ücretsiz anahtar almak için Google AI Studio (aistudio.google.com) üzerinden API
-                anahtarı oluşturabilirsiniz.
+                Ücretsiz anahtar için Google AI Studio (aistudio.google.com) üzerinden anahtar
+                oluşturabilirsiniz. Statik dağıtımda <code className="font-mono">VITE_GEMINI_API_KEY</code>{' '}
+                kullanılırsa bu anahtar tarayıcı paketinde görünür olacağından alan adı kısıtı eklemeniz önerilir.
               </p>
             </div>
           </div>
