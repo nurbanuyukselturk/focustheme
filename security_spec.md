@@ -7,6 +7,7 @@
 4. All IDs (`userId`, `roadmapId`, `taskId`, `logId`) must match `^[a-zA-Z0-9_\-]+$` with length `<= 128`.
 5. Every string has an explicit `.size()` bound; every array (`awardedTaskIds`, `weeklyChartMinutes`, `risks`) is strictly bounded in size.
 6. Unauthenticated or unverified (`email_verified != true`) requests are denied on every path.
+7. User `role` can only be set to the default non-privileged value on profile creation and is immutable for client SDKs (modifiable only via server-side Admin SDK / Cloud Functions). `emailVerified` is never stored or trusted from Firestore; verification relies solely on `request.auth.token.email_verified`.
 
 ## 2. The "Dirty Dozen" Attack Payloads
 1. Unauthenticated read of `/users/alice`.

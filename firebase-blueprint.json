@@ -23,10 +23,8 @@
         },
         "role": {
           "type": "string",
+          "description": "Default user role set on signup; modifiable only by server-side Admin SDK / Cloud Functions.",
           "maxLength": 120
-        },
-        "emailVerified": {
-          "type": "boolean"
         },
         "createdAt": {
           "type": "string",
@@ -37,7 +35,7 @@
           "format": "date-time"
         }
       },
-      "required": ["uid", "email", "displayName", "role", "emailVerified", "createdAt", "updatedAt"]
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
     },
     "RoadmapConfig": {
       "title": "RoadmapConfig",

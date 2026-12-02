@@ -227,16 +227,18 @@ export default function App() {
           uid: fbUser.uid,
           email: profile.email.slice(0, 254),
           displayName: profile.displayName.slice(0, 120),
-          role: profile.role.slice(0, 120),
-          emailVerified: fbUser.emailVerified,
+          role: 'Kişisel Gelişim & Planlama',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else {
+        const storedRole = snap.data()?.role;
+        if (typeof storedRole === 'string' && storedRole) {
+          setUserProfile((prev) => (prev ? { ...prev, role: storedRole } : prev));
+        }
         await updateDoc(userDocRef, {
           email: profile.email.slice(0, 254),
           displayName: profile.displayName.slice(0, 120),
-          emailVerified: fbUser.emailVerified,
           updatedAt: serverTimestamp(),
         });
       }
