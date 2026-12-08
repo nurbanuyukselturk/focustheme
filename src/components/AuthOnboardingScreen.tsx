@@ -270,9 +270,15 @@ export const AuthOnboardingScreen: React.FC<AuthOnboardingScreenProps> = ({
         data.risks
       );
       setLastLatencyMs(data.durationMs ?? null);
-      onNotify(
-        `Hedefine özel 3 strateji ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}oluşturuldu!`
-      );
+      if (data.usedLocalFallback) {
+        onNotify(
+          `AI servisi şu an yoğun olduğu için hedefine özel 3 strateji kartı yerel olarak hazırlandı!`
+        );
+      } else {
+        onNotify(
+          `Hedefine özel 3 strateji ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}oluşturuldu!`
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Stratejiler üretilemedi.';
       onNotify(msg, true);

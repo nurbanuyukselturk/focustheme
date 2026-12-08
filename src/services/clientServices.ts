@@ -9,6 +9,7 @@ import {
 } from '../types';
 
 const MODEL_NAME = 'gemini-4-hydrogen';
+const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 
 export const MISSING_API_KEY_MESSAGE =
   'AI özelliklerini kullanmak için kendi Gemini API anahtarınızı girin, buradan ücretsiz alabilirsiniz: https://aistudio.google.com/apikey';
@@ -42,10 +43,45 @@ function getBrowserGeminiClient(userApiKey?: string): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
+function extractRawErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
+function isAuthOrKeyError(err: unknown): boolean {
+  const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status: unknown }).status) : 0;
+  const msg = extractRawErrorMessage(err);
+  return (
+    status === 401 ||
+    status === 403 ||
+    /API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAUTHENTICATED/i.test(msg)
+  );
+}
+
+function isTransientDemandError(err: unknown): boolean {
+  const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status: unknown }).status) : 0;
+  const msg = extractRawErrorMessage(err);
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 504 ||
+    /\b(503|429|500|502|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again later|rate limit|quota|network|fetch/i.test(
+      msg
+    )
+  );
+}
+
 function normalizeGeminiError(err: unknown, fallbackMessage: string): ClientApiError {
   if (err instanceof ClientApiError) return err;
-  const msg = err instanceof Error ? err.message : fallbackMessage;
-  if (/API_KEY_INVALID|API key not valid|PERMISSION_DENIED|UNAUTHENTICATED|401|403/i.test(msg)) {
+  const msg = extractRawErrorMessage(err);
+  if (isAuthOrKeyError(err)) {
     return new ClientApiError(
       'Girdiğiniz Gemini API anahtarı geçersiz veya yetkisiz görünüyor. Lütfen anahtarınızı kontrol edin.',
       'API_KEY_INVALID'
@@ -57,7 +93,287 @@ function normalizeGeminiError(err: unknown, fallbackMessage: string): ClientApiE
       'RATE_LIMIT'
     );
   }
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(msg)) {
+    return new ClientApiError(
+      'AI sunucuları şu anda yoğun. Kısa süre sonra tekrar deneyebilirsiniz.',
+      'UNKNOWN'
+    );
+  }
+  // Ham JSON hata gövdesini doğrudan kullanıcıya gösterme
+  if (msg.trim().startsWith('{')) {
+    return new ClientApiError(fallbackMessage, 'UNKNOWN');
+  }
   return new ClientApiError(msg || fallbackMessage, 'UNKNOWN');
+}
+
+interface GenerateConfigBase {
+  systemInstruction: string;
+  responseMimeType: string;
+  responseSchema: unknown;
+}
+
+async function callGeminiWithFallback(
+  ai: GoogleGenAI,
+  contents: string,
+  config: GenerateConfigBase
+) {
+  try {
+    return await ai.models.generateContent({
+      model: MODEL_NAME,
+      contents,
+      config: {
+        ...config,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      } as Parameters<typeof ai.models.generateContent>[0]['config'],
+    });
+  } catch (primaryErr) {
+    if (isAuthOrKeyError(primaryErr) || !isTransientDemandError(primaryErr)) {
+      throw primaryErr;
+    }
+
+    let lastErr: unknown = primaryErr;
+    for (const fallbackModel of FALLBACK_MODELS) {
+      try {
+        // Gemini 2.5 serisi thinkingLevel parametresini desteklemediği için thinkingConfig olmadan çağrılır
+        return await ai.models.generateContent({
+          model: fallbackModel,
+          contents,
+          config: config as Parameters<typeof ai.models.generateContent>[0]['config'],
+        });
+      } catch (fallbackErr) {
+        lastErr = fallbackErr;
+        if (isAuthOrKeyError(fallbackErr) || !isTransientDemandError(fallbackErr)) {
+          throw fallbackErr;
+        }
+      }
+    }
+    throw lastErr;
+  }
+}
+
+function buildLocalFallbackRoadmap(params: {
+  goal: string;
+  hours: number;
+  style: string;
+  constraints: string;
+}): {
+  scenarios: Record<ScenarioKey, ScenarioPlan>;
+  risks: RiskItem[];
+} {
+  const { goal, hours, style, constraints } = params;
+  const hasVideo = style.includes('Video');
+  const hasDoc = style.includes('Doküman');
+  const hasPractice = style.includes('Uygulama') || (!hasVideo && !hasDoc);
+  const hasEveningConstraint = /akşam|gece|işten|okul|hafta içi/i.test(constraints);
+  const slotMorning = hasEveningConstraint ? '19:00' : '09:30';
+  const slotMid = hasEveningConstraint ? '20:15' : '14:00';
+  const slotEvening = hasEveningConstraint ? '21:15' : '19:30';
+
+  const sprintWeeklyHours = Math.min(25, Math.max(hours + 2, Math.round(hours * 1.35)));
+  const balancedDailyMins = Math.min(120, Math.max(35, Math.round((hours * 60) / 5)));
+  const flexWeeklyHours = Math.max(2, Math.round(hours * 0.75));
+  const hasCustomConstraints =
+    constraints && constraints !== 'Özel kısıt yok.';
+
+  const buildStyleResources = (prefix: string) => {
+    const list: Array<{ type: string; title: string; duration: string; durationMins: number; tag: string }> = [];
+    if (hasVideo) {
+      list.push({
+        type: 'Video',
+        title: `${goal}: ${prefix} Video Anlatım Serisi`,
+        duration: '40 dk',
+        durationMins: 40,
+        tag: 'İzleme',
+      });
+    }
+    if (hasDoc) {
+      list.push({
+        type: 'Doküman',
+        title: `${goal}: ${prefix} Özet Rehber ve Kavram Notları`,
+        duration: '30 dk',
+        durationMins: 30,
+        tag: 'Okuma',
+      });
+    }
+    if (hasPractice || list.length < 2) {
+      list.push({
+        type: 'Uygulama',
+        title: `${goal}: ${prefix} Uygulama Alıştırma Seti`,
+        duration: '50 dk',
+        durationMins: 50,
+        tag: 'Pratik',
+      });
+    }
+    if (list.length < 2) {
+      list.push({
+        type: 'Doküman',
+        title: `${goal}: Hızlı Başvuru Kontrol Listesi`,
+        duration: '20 dk',
+        durationMins: 20,
+        tag: 'Okuma',
+      });
+    }
+    return list;
+  };
+
+  const scenarios: Record<ScenarioKey, ScenarioPlan> = {
+    A: {
+      title: `${goal} · Hızlı & Yoğun Sprint`,
+      duration: '2 Hafta',
+      pace: `Yüksek Tempo · Haftalık ~${sprintWeeklyHours} saat`,
+      desc: `${goal} hedefini kısa sürede somut çıktıya dönüştürmek için yoğun odak bloklarıyla kurgulanan hızlandırılmış rota.${
+        hasCustomConstraints ? ` (${constraints})` : ''
+      }`,
+      dailyTasks: [
+        {
+          time: slotMorning,
+          title: `${goal}: Çekirdek kavramları hızlıca tara ve ana notları çıkar`,
+          duration: '45 dk',
+          durationMins: 45,
+        },
+        {
+          time: slotMid,
+          title: `${goal}: Odaklı uygulama ve örnek çözüm turu`,
+          duration: '50 dk',
+          durationMins: 50,
+        },
+        {
+          time: slotEvening,
+          title: `${goal}: Mini sprint çıktısı ve hata kontrolü`,
+          duration: '35 dk',
+          durationMins: 35,
+        },
+      ],
+      weeklyTasks: [
+        {
+          week: '1. Hafta',
+          title: `${goal} temel yapıtaşları ve yoğun giriş pratikleri`,
+          duration: `${Math.ceil(sprintWeeklyHours / 2)} Saat`,
+          durationMins: Math.ceil(sprintWeeklyHours / 2) * 60,
+        },
+        {
+          week: '2. Hafta',
+          title: `${goal} ileri seviye uygulama ve bitirme teslimi`,
+          duration: `${Math.floor(sprintWeeklyHours / 2) || sprintWeeklyHours} Saat`,
+          durationMins: (Math.floor(sprintWeeklyHours / 2) || sprintWeeklyHours) * 60,
+        },
+      ],
+      resources: buildStyleResources('Yoğun'),
+    },
+    B: {
+      title: `${goal} · Dengeli & Sürdürülebilir`,
+      duration: '4 Hafta',
+      pace: `Dengeli Tempo · Haftalık ${hours} saat (${balancedDailyMins} dk/gün)`,
+      desc: `Haftalık ${hours} saatlik bütçeni aşmadan ${style} tercihine göre adım adım ilerleyen en dengeli yol haritası.${
+        hasCustomConstraints ? ` Kısıt notu: ${constraints}` : ''
+      }`,
+      dailyTasks: [
+        {
+          time: slotMorning,
+          title: `${goal}: Konu temeli ve yapılandırılmış öğrenme bloğu`,
+          duration: `${balancedDailyMins} dk`,
+          durationMins: balancedDailyMins,
+        },
+        {
+          time: slotMid,
+          title: `${goal}: Pekiştirme soruları ve rehberli pratik`,
+          duration: '35 dk',
+          durationMins: 35,
+        },
+        {
+          time: slotEvening,
+          title: `${goal}: Gün sonu kısa tekrar ve sonraki gün hazırlığı`,
+          duration: '25 dk',
+          durationMins: 25,
+        },
+      ],
+      weeklyTasks: [
+        {
+          week: '1. Hafta',
+          title: `${goal}: Temel kavramlar ve çalışma ortamı hazırlığı`,
+          duration: `${hours} Saat`,
+          durationMins: hours * 60,
+        },
+        {
+          week: '2. Hafta',
+          title: `${goal}: Orta düzey konular ve düzenli alıştırmalar`,
+          duration: `${hours} Saat`,
+          durationMins: hours * 60,
+        },
+        {
+          week: '3. Hafta',
+          title: `${goal}: Gerçekçi örnekler ve modüler proje geliştirme`,
+          duration: `${hours} Saat`,
+          durationMins: hours * 60,
+        },
+        {
+          week: '4. Hafta',
+          title: `${goal}: Genel tekrar, eksik kapama ve sonuç değerlendirmesi`,
+          duration: `${hours} Saat`,
+          durationMins: hours * 60,
+        },
+      ],
+      resources: buildStyleResources('Dengeli'),
+    },
+    C: {
+      title: `${goal} · Esnek & Düşük Riskli`,
+      duration: '6 Hafta',
+      pace: `Esnek Tempo · Haftalık ${flexWeeklyHours} saat · Tampon Günlü`,
+      desc: `Yoğun günler ve beklenmedik aksamalar için haftalık ekstra tampon bırakan, stresi düşük sürdürülebilir plan.${
+        hasCustomConstraints ? ` (${constraints})` : ''
+      }`,
+      dailyTasks: [
+        {
+          time: slotMorning,
+          title: `${goal}: Tek bir ana başlığı kısa ve net biçimde öğren`,
+          duration: '30 dk',
+          durationMins: 30,
+        },
+        {
+          time: slotEvening,
+          title: `${goal}: 20 dakikalık düşük baskılı uygulama kontrolü`,
+          duration: '20 dk',
+          durationMins: 20,
+        },
+      ],
+      weeklyTasks: [
+        {
+          week: '1-2. Hafta',
+          title: `${goal}: Temel giriş ve hafif başlangıç blokları (tampon günlü)`,
+          duration: `${flexWeeklyHours} Saat`,
+          durationMins: flexWeeklyHours * 60,
+        },
+        {
+          week: '3-4. Hafta',
+          title: `${goal}: Kavram pekiştirme ve esnek telafi günleri`,
+          duration: `${flexWeeklyHours} Saat`,
+          durationMins: flexWeeklyHours * 60,
+        },
+        {
+          week: '5-6. Hafta',
+          title: `${goal}: Mini proje tamamlama ve sakin genel tekrar`,
+          duration: `${flexWeeklyHours} Saat`,
+          durationMins: flexWeeklyHours * 60,
+        },
+      ],
+      resources: buildStyleResources('Esnek'),
+    },
+  };
+
+  const risks: RiskItem[] = [
+    {
+      title: `${goal} Çalışmalarında Süreklilik Kaybı Riski`,
+      detail: hasCustomConstraints
+        ? `Belirttiğin kısıt (${constraints}) nedeniyle uzun bloklar aksayabilir; günleri 25-45 dakikalık küçük parçalara bölmek devamlılığı korur.`
+        : `Haftalık ${hours} saatlik hedefi tek güne yığmak yerine haftaya yaymak odak yorgunluğunu önler.`,
+    },
+    {
+      title: 'Teori ile Pratik Dengesinin Bozulması',
+      detail: `${style} tercihine uygun olarak her öğrenme oturumunun sonuna kısa bir uygulama veya kontrol adımı eklendi; takıldığın yerde AI asistanına geri bildirim vererek planı daraltabilirsin.`,
+    },
+  ];
+
+  return { scenarios, risks };
 }
 
 const COMMON_DOMAIN_TYPOS: Record<string, string> = {
@@ -236,11 +552,10 @@ export async function scanEmailWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: `Tarih: ${dateKey}\nHedef: ${goal}\nE-posta Konusu: ${subject || '(Belirtilmedi)'}\nE-posta İçeriği:\n${body}`,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    const response = await callGeminiWithFallback(
+      ai,
+      `Tarih: ${dateKey}\nHedef: ${goal}\nE-posta Konusu: ${subject || '(Belirtilmedi)'}\nE-posta İçeriği:\n${body}`,
+      {
         systemInstruction:
           'Sen hızlı bir e-posta ve görev çıkarım asistanısın. Verilen e-posta veya duyuruyu Türkçe analiz et, aciliyetini belirle ve doğrudan programa eklenebilir net görevler/kaynaklar/zaman blokları çıkar. Yanıt kısa ve aksiyon odaklı olsun.',
         responseMimeType: 'application/json',
@@ -279,8 +594,8 @@ export async function scanEmailWithGemini(
           },
           required: ['summary', 'urgency', 'extractedTasks'],
         },
-      },
-    });
+      }
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Omit<
       EmailScanResult,
@@ -307,6 +622,7 @@ export async function generateRoadmapWithGemini(
   scenarios: Record<ScenarioKey, ScenarioPlan>;
   risks: RiskItem[];
   durationMs: number;
+  usedLocalFallback?: boolean;
 }> {
   const startedAt = performance.now();
   const goal = params.goal.trim();
@@ -371,11 +687,10 @@ export async function generateRoadmapWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: `Hedef: ${goal}\nHaftalık Süre: ${hours} saat\nÖğrenme Tarzı: ${style}\nKısıtlar: ${constraints}`,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+    const response = await callGeminiWithFallback(
+      ai,
+      `Hedef: ${goal}\nHaftalık Süre: ${hours} saat\nÖğrenme Tarzı: ${style}\nKısıtlar: ${constraints}`,
+      {
         systemInstruction: `Sen "Akıllı Yol Haritası ve Risk Analiz Asistanı"sın. Kullanıcının hedefi, haftalık saati (${hours} saat), tarzı (${style}) ve kısıtlarına göre Tree of Thoughts tekniğiyle 3 net strateji üret: A (Hızlı & Yoğun), B (Dengeli & Sürdürülebilir), C (Esnek & Düşük Riskli). Her senaryoya 2-3 günlük görev, 2-3 haftalık hedef ve 2-3 kaynak ekle. Ardından Self-Critique ile 2 gerçekçi risk ve çözüm önerisi yaz. Kısa, pratik ve doğal Türkçe üret.`,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -404,19 +719,38 @@ export async function generateRoadmapWithGemini(
           },
           required: ['scenarios', 'risks'],
         },
-      },
-    });
+      }
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as {
-      scenarios: Record<ScenarioKey, ScenarioPlan>;
-      risks: RiskItem[];
+      scenarios?: Record<ScenarioKey, ScenarioPlan>;
+      risks?: RiskItem[];
     };
+    if (!parsed?.scenarios?.A || !parsed?.scenarios?.B || !parsed?.scenarios?.C) {
+      throw new Error('Eksik senaryo çıktısı');
+    }
     return {
-      ...parsed,
+      scenarios: parsed.scenarios,
+      risks: Array.isArray(parsed.risks) ? parsed.risks : [],
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: false,
     };
   } catch (err) {
-    throw normalizeGeminiError(err, 'Yol haritası üretilirken hata oluştu.');
+    // Eksik veya geçersiz API anahtarında kullanıcıyı anahtar ekranına yönlendir
+    if (err instanceof ClientApiError && err.code === 'API_KEY_REQUIRED') {
+      throw err;
+    }
+    if (isAuthOrKeyError(err)) {
+      throw normalizeGeminiError(err, 'Gemini API anahtarı geçersiz.');
+    }
+
+    // Birincil ve yedek Flash modelleri yoğunluktan (503/429) yanıt vermezse yerel şablon planla UI'ı koru
+    const fallback = buildLocalFallbackRoadmap({ goal, hours, style, constraints });
+    return {
+      ...fallback,
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: true,
+    };
   }
 }
 
@@ -470,9 +804,9 @@ export async function revisePlanWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: JSON.stringify({
+    const response = await callGeminiWithFallback(
+      ai,
+      JSON.stringify({
         feedback,
         goal: params.goal || 'Çalışma Planı',
         style: params.style || 'Uygulama / Proje',
@@ -496,8 +830,7 @@ export async function revisePlanWithGemini(
           tag: r.tag,
         })),
       }),
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      {
         systemInstruction:
           'Sen "Akıllı Yol Haritası" canlı revizyon asistanısın. Kullanıcının geri bildirimine (feedback) göre tamamlanmış (done: true) görevleri KORU, kalan veya yeni eklenmesi gereken görevleri ve zaman bloklarını güncelle. Her değişen veya eklenen öğe için kısa bir "changeReason" alanı yaz ki programda kullanıcının verdiği geri bildirimin etkisi doğrudan görünsün. Türkçe ve net yanıt ver.',
         responseMimeType: 'application/json',
@@ -587,8 +920,8 @@ export async function revisePlanWithGemini(
             'addedResources',
           ],
         },
-      },
-    });
+      }
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as Omit<
       RevisePlanResponse,

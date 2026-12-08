@@ -116,9 +116,15 @@ export const BuilderView: React.FC<BuilderViewProps> = ({
         data.risks
       );
       setLastLatencyMs(data.durationMs ?? null);
-      onNotify(
-        `3 strateji ve risk analizi ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}üretildi!`
-      );
+      if (data.usedLocalFallback) {
+        onNotify(
+          `AI servisi şu an yoğun olduğu için hedefinize özel 3 strateji ve risk analizi yerel olarak hazırlandı!`
+        );
+      } else {
+        onNotify(
+          `3 strateji ve risk analizi ${data.durationMs ? `${data.durationMs} ms içinde ` : ''}üretildi!`
+        );
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Yol haritası üretilemedi.';
       onNotify(msg, true);
