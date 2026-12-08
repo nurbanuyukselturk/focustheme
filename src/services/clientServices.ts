@@ -8,8 +8,8 @@ import {
   ScenarioPlan,
 } from '../types';
 
-const MODEL_NAME = 'gemini-2.5-flash';
-const SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const MODEL_NAME = 'gemini-3.5-flash-lite';
+const SECONDARY_FALLBACK_MODEL = 'gemini-3.8-flash';
 
 export const MISSING_API_KEY_MESSAGE =
   'AI özelliklerini kullanmak için kendi Gemini API anahtarınızı girin, buradan ücretsiz alabilirsiniz: https://aistudio.google.com/apikey';
@@ -131,7 +131,7 @@ async function callGeminiWithFallback<T>(
     if (isAuthOrKeyError(primaryErr)) {
       throw primaryErr;
     }
-    // Birincil gemini-2.5-flash başarısız olursa hemen yerel şablona düşme; ikinci gerçek API isteğini gemini-2.5-flash-lite'a at
+    // Birincil gemini-3.5-flash-lite başarısız olursa hemen yerel şablona düşme; ikinci gerçek API isteğini gemini-3.8-flash'a at
     return await invokeAndParse(SECONDARY_FALLBACK_MODEL);
   }
 }
