@@ -61,6 +61,7 @@ interface DashboardViewProps {
   onApplyAiFeedback: (feedbackText: string) => Promise<{
     reply: string;
     durationMs: number;
+    usedLocalFallback?: boolean;
   } | null>;
   onCopyAgenda: () => void;
   onOpenBuilder: () => void;
@@ -310,7 +311,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           id: `a-${Date.now()}`,
           role: 'ai',
           text: res.reply,
-          meta: `${res.durationMs} ms · Programda işaretlendi`,
+          meta: res.usedLocalFallback
+            ? 'Koçluk modu · Programda işaretlendi'
+            : `${res.durationMs} ms · Programda işaretlendi`,
         },
       ]);
     }

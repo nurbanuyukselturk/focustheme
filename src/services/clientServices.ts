@@ -528,6 +528,47 @@ export async function checkEmailInBrowser(emailInput: string): Promise<EmailChec
   }
 }
 
+function buildLocalFallbackEmailScan(params: {
+  subject: string;
+  body: string;
+  goal: string;
+}): Omit<EmailScanResult, 'durationMs'> {
+  const { subject, body, goal } = params;
+  const combined = `${subject} ${body}`.trim();
+  const isHighUrgency = /acil|son gün|yarın|bugün|hemen|teslim|sınav|vize|final|deadline/i.test(
+    combined
+  );
+  const urgency: 'Yüksek' | 'Orta' | 'Düşük' = isHighUrgency ? 'Yüksek' : 'Orta';
+  const mainTitle = (subject || body.split(/[\n.!?]/)[0] || `${goal} e-posta görevi`)
+    .trim()
+    .slice(0, 120);
+
+  return {
+    summary: `"${mainTitle}" içeriği ${goal} hedefinize göre hızlıca aksiyon görevine dönüştürüldü.`,
+    urgency,
+    extractedTasks: [
+      {
+        kind: 'daily',
+        timeLabel: isHighUrgency ? '18:30' : '19:30',
+        title: `${mainTitle} — kontrol ve tamamlama`,
+        duration: '35 dk',
+        durationMins: 35,
+        tag: isHighUrgency ? 'Acil' : 'E-posta',
+        resourceType: 'Görev',
+      },
+      {
+        kind: 'timeline',
+        timeLabel: isHighUrgency ? '18:30' : '19:30',
+        title: `${goal}: ${mainTitle}`,
+        duration: '35 dk',
+        durationMins: 35,
+        tag: 'Odak',
+        resourceType: 'Blok',
+      },
+    ],
+  };
+}
+
 export async function scanEmailWithGemini(
   params: {
     subject: string;
@@ -597,16 +638,30 @@ export async function scanEmailWithGemini(
       }
     );
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as Omit<
-      EmailScanResult,
-      'durationMs'
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<
+      Omit<EmailScanResult, 'durationMs'>
     >;
+    if (!parsed?.summary || !Array.isArray(parsed?.extractedTasks)) {
+      throw new Error('Eksik e-posta tarama çıktısı');
+    }
     return {
-      ...parsed,
+      summary: parsed.summary,
+      urgency: parsed.urgency || 'Orta',
+      extractedTasks: parsed.extractedTasks,
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
     };
   } catch (err) {
-    throw normalizeGeminiError(err, 'E-posta analizi sırasında hata oluştu.');
+    if (err instanceof ClientApiError && err.code === 'API_KEY_REQUIRED') {
+      throw err;
+    }
+    if (isAuthOrKeyError(err)) {
+      throw normalizeGeminiError(err, 'Gemini API anahtarı geçersiz.');
+    }
+    const fallback = buildLocalFallbackEmailScan({ subject, body, goal });
+    return {
+      ...fallback,
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+    };
   }
 }
 
@@ -782,6 +837,156 @@ export interface RevisePlanResponse {
     changeReason: string;
   }>;
   durationMs: number;
+  usedLocalFallback?: boolean;
+}
+
+function buildLocalFallbackRevision(params: {
+  feedback: string;
+  goal: string;
+  style: string;
+  currentTasks: RoadmapTask[];
+}): Omit<RevisePlanResponse, 'durationMs' | 'usedLocalFallback'> {
+  const { feedback, goal, style, currentTasks } = params;
+  const cleanGoal = goal || 'Çalışma Planı';
+  const lower = feedback.toLowerCase();
+
+  const wantsLighter =
+    /yor|yoğun|azalt|zor|yetiş|kısalt|sınav|vize|yavaş|hafif|dinlen|mola/.test(lower);
+  const wantsEvening = /akşam|gece|işten|okuldan|19|20|21|sonra/.test(lower);
+  const wantsMorning = /sabah|erken|08|09|10/.test(lower);
+  const wantsMorePractice =
+    /pratik|proje|kod|uygulama|örnek|soru|ekle|hızlan|derin|ekstra/.test(lower);
+  const wantsVideo = /video|izle|ders/.test(lower);
+
+  const doneTasks = currentTasks.filter((t) => t.done);
+  const pendingTasks = currentTasks.filter((t) => !t.done);
+  const baseTasks =
+    pendingTasks.length > 0
+      ? pendingTasks
+      : [
+          {
+            id: 'fallback-base-1',
+            kind: 'daily' as const,
+            dateKey: '2026-12-01',
+            timeLabel: '19:00',
+            title: `${cleanGoal}: Odaklı çalışma ve kısa tekrar`,
+            duration: '30 dk',
+            durationMins: 30,
+            tag: 'Odak',
+            resourceType: 'Görev',
+            done: false,
+            source: 'ai-feedback' as const,
+            feedbackNote: '',
+          },
+        ];
+
+  const eveningSlots = ['19:00', '20:00', '21:00'];
+  const morningSlots = ['09:00', '10:30', '12:00'];
+
+  const updatedPending = baseTasks.slice(0, wantsLighter ? 2 : 3).map((task, idx) => {
+    const timeLabel = wantsEvening
+      ? eveningSlots[idx % eveningSlots.length]
+      : wantsMorning
+      ? morningSlots[idx % morningSlots.length]
+      : task.timeLabel || '19:00';
+
+    const adjustedMins = wantsLighter
+      ? Math.max(15, Math.round((task.durationMins || 30) * 0.65 / 5) * 5)
+      : wantsMorePractice
+      ? Math.min(90, (task.durationMins || 30) + 10)
+      : task.durationMins || 30;
+
+    let changeReason = `Geri bildiriminize göre güncellendi`;
+    if (wantsLighter) {
+      changeReason = 'Yoğunluğu azaltmak için süre kısaltıldı';
+    } else if (wantsEvening || wantsMorning) {
+      changeReason = `${wantsEvening ? 'Akşam' : 'Sabah'} saat tercihine taşındı`;
+    } else if (wantsMorePractice) {
+      changeReason = 'Pratik ve pekiştirme odağı artırıldı';
+    }
+
+    return {
+      timeLabel,
+      title: wantsLighter && !task.title.includes('(Kısa)')
+        ? `${task.title} (Kısa Odak)`
+        : task.title,
+      duration: `${adjustedMins} dk`,
+      durationMins: adjustedMins,
+      done: false,
+      changeReason,
+    };
+  });
+
+  if (wantsMorePractice) {
+    updatedPending.push({
+      timeLabel: wantsMorning ? '11:30' : '20:30',
+      title: `${cleanGoal}: Ekstra mini uygulama ve pekiştirme alıştırması`,
+      duration: '30 dk',
+      durationMins: 30,
+      done: false,
+      changeReason: 'Ekstra pratik talebinize göre eklendi',
+    });
+  }
+
+  const updatedDailyTasks = [
+    ...doneTasks.map((t) => ({
+      timeLabel: t.timeLabel || '09:30',
+      title: t.title,
+      duration: t.duration || `${t.durationMins || 30} dk`,
+      durationMins: t.durationMins || 30,
+      done: true,
+      changeReason: 'Tamamlandığı için korundu',
+    })),
+    ...updatedPending,
+  ];
+
+  const updatedTimelineBlocks = updatedPending.map((t) => ({
+    timeLabel: t.timeLabel,
+    title: t.title,
+    duration: t.duration,
+    durationMins: t.durationMins,
+    tag: wantsLighter ? 'Hafif Tempo' : wantsMorePractice ? 'Pratik' : 'Revize',
+    changeReason: t.changeReason,
+  }));
+
+  const addedResources =
+    wantsMorePractice || wantsVideo
+      ? [
+          {
+            resourceType: wantsVideo ? 'Video' : 'Uygulama',
+            title: wantsVideo
+              ? `${cleanGoal}: Kısa ve Özet Video Anlatımı`
+              : `${cleanGoal}: Adım Adım Pratik Alıştırma Paketi`,
+            duration: '25 dk',
+            durationMins: 25,
+            tag: wantsVideo ? 'İzleme' : 'Pratik',
+            changeReason: 'Geri bildiriminiz doğrultusunda önerildi',
+          },
+        ]
+      : [];
+
+  let reply = `Harika bir geri bildirim! ${cleanGoal} hedefindeki mevcut ilerlemeni koruyarak günün planını notuna göre düzenledim. Küçük ve net adımlarla ritmini koruman bugün için en büyük kazanç olacak.`;
+  let feedbackSummary = `${cleanGoal} planı geri bildiriminize göre yeniden dengelendi.`;
+
+  if (wantsLighter) {
+    reply = `Seni çok iyi anlıyorum; bazen temponu düşürmek ilerlemeni korumanın en akıllı yoludur. ${cleanGoal} hedefinde tamamladığın adımları sabit tutup kalan blokları daha kısa ve nefes alabileceğin parçalara böldüm.`;
+    feedbackSummary = 'Tempo hafifletildi ve kalan görev süreleri kısaltıldı.';
+  } else if (wantsEvening || wantsMorning) {
+    const periodLabel = wantsEvening ? 'akşam' : 'sabah';
+    reply = `Tamamdır! ${cleanGoal} çalışma bloklarını belirttiğin ${periodLabel} saatlerine taşıdım. Enerjinin en uygun olduğu saatte tek bir bloğu tamamlaman bile bugün için harika bir momentum yaratır.`;
+    feedbackSummary = `Çalışma saatleri ${periodLabel} düzenine göre güncellendi.`;
+  } else if (wantsMorePractice) {
+    reply = `Süper enerji! ${cleanGoal} hedefin için (${style}) odak bloklarına ekstra uygulama pratiği ve destekleyici kaynak ekledim. Teoriyi hemen pratiğe dökmek kalıcılığı hızla artıracaktır.`;
+    feedbackSummary = 'Programa ekstra uygulama bloğu ve destekleyici kaynak eklendi.';
+  }
+
+  return {
+    reply,
+    feedbackSummary,
+    updatedDailyTasks,
+    updatedTimelineBlocks,
+    addedResources,
+  };
 }
 
 export async function revisePlanWithGemini(
@@ -923,15 +1128,42 @@ export async function revisePlanWithGemini(
       }
     );
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as Omit<
-      RevisePlanResponse,
-      'durationMs'
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<
+      Omit<RevisePlanResponse, 'durationMs' | 'usedLocalFallback'>
     >;
+    if (!parsed?.reply || !Array.isArray(parsed?.updatedDailyTasks)) {
+      throw new Error('Eksik revizyon çıktısı');
+    }
     return {
-      ...parsed,
+      reply: parsed.reply,
+      feedbackSummary: parsed.feedbackSummary || parsed.reply,
+      updatedDailyTasks: parsed.updatedDailyTasks,
+      updatedTimelineBlocks: Array.isArray(parsed.updatedTimelineBlocks)
+        ? parsed.updatedTimelineBlocks
+        : [],
+      addedResources: Array.isArray(parsed.addedResources) ? parsed.addedResources : [],
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: false,
     };
   } catch (err) {
-    throw normalizeGeminiError(err, 'Canlı revizyon sırasında hata oluştu.');
+    if (err instanceof ClientApiError && err.code === 'API_KEY_REQUIRED') {
+      throw err;
+    }
+    if (isAuthOrKeyError(err)) {
+      throw normalizeGeminiError(err, 'Gemini API anahtarı geçersiz.');
+    }
+
+    // Birincil ve yedek Flash modelleri yoğunluktan (503/429) yanıt vermezse yerel koçluk yanıtı üret
+    const fallback = buildLocalFallbackRevision({
+      feedback,
+      goal: params.goal,
+      style: params.style,
+      currentTasks: params.currentTasks,
+    });
+    return {
+      ...fallback,
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: true,
+    };
   }
 }

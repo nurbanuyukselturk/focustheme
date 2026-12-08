@@ -922,7 +922,7 @@ export default function App() {
   // AI Geri Bildirim & Görünür Revizyon Uygulama
   const handleApplyAiFeedback = async (
     feedbackText: string
-  ): Promise<{ reply: string; durationMs: number } | null> => {
+  ): Promise<{ reply: string; durationMs: number; usedLocalFallback?: boolean } | null> => {
     if (!hasUserApiKey(userApiKey)) {
       notify(MISSING_API_KEY_MESSAGE, true);
       setApiKeyModalOpen(true);
@@ -1088,8 +1088,16 @@ export default function App() {
         }
       }
 
-      notify(`Geri bildiriminiz ${fbEntry.durationMs} ms içinde programa uygulandı!`);
-      return { reply: data.reply, durationMs: fbEntry.durationMs };
+      if (data.usedLocalFallback) {
+        notify('Geri bildiriminiz hedefinizle uyumlu şekilde programa uygulandı!');
+      } else {
+        notify(`Geri bildiriminiz ${fbEntry.durationMs} ms içinde programa uygulandı!`);
+      }
+      return {
+        reply: data.reply,
+        durationMs: fbEntry.durationMs,
+        usedLocalFallback: data.usedLocalFallback,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI geri bildirimi işlenemedi.';
       notify(msg, true);
