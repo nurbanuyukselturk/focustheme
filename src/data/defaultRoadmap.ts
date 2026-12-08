@@ -1,6 +1,23 @@
 import { RoadmapConfig, RoadmapTask } from '../types';
 
-export const DEFAULT_DATE_KEY = '2026-12-01';
+export function getTodayDateKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export const DEFAULT_DATE_KEY = getTodayDateKey();
+
+export const WEEK_DAY_NAMES = [
+  'Pazartesi',
+  'Salı',
+  'Çarşamba',
+  'Perşembe',
+  'Cuma',
+  'Cumartesi',
+  'Pazar',
+] as const;
 
 export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
   goal: 'İlk Odak Hedefim',
@@ -25,18 +42,23 @@ export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
   ],
   scenarios: {
     A: {
-      title: 'Hızlı & Yoğun (Sprint)',
-      duration: '2 Hafta',
+      title: 'Hızlı & Yoğun (7 Günlük Sprint)',
+      duration: '1 Hafta · 7 Gün',
       pace: 'Yüksek Tempo · Günde 90 dk',
-      desc: 'Temel teoriyi hızlı geçip doğrudan uygulama alıştırmalarıyla 14 günde sonuca ulaştıran yoğun sprint planı.',
+      desc: 'Temel teoriyi hızlı geçip doğrudan uygulama alıştırmalarıyla 7 günde somut sonuca ulaştıran yoğun haftalık sprint planı.',
       dailyTasks: [
         { time: '18:30', title: 'Temel kavramlar ve hızlı uygulama pratiği', duration: '60 dk', durationMins: 60 },
         { time: '20:00', title: 'Orta seviye problem çözümü ve kod/analiz alıştırması', duration: '45 dk', durationMins: 45 },
         { time: '21:00', title: 'Mini proje modülü geliştirme', duration: '45 dk', durationMins: 45 },
       ],
       weeklyTasks: [
-        { week: '1. Hafta', title: 'Tüm temel yapıların ve ana konuların hızlı tamamlanması', duration: '9 Saat', durationMins: 540 },
-        { week: '2. Hafta', title: 'İleri pratikler ve bitirme projesi teslimi', duration: '9 Saat', durationMins: 540 },
+        { week: 'Pazartesi', title: 'Hedef analizi, kurulum ve çekirdek kavramların hızlı özeti', duration: '90 dk', durationMins: 90 },
+        { week: 'Salı', title: 'Temel yapıların kurulumu ve ilk rehberli uygulama', duration: '90 dk', durationMins: 90 },
+        { week: 'Çarşamba', title: 'Orta seviye alıştırmalar ve aktif problem çözümü', duration: '90 dk', durationMins: 90 },
+        { week: 'Perşembe', title: 'Mini proje modülü geliştirme ve örnek entegrasyonu', duration: '90 dk', durationMins: 90 },
+        { week: 'Cuma', title: 'İleri pratikler, hata ayıklama ve hızlandırma', duration: '90 dk', durationMins: 90 },
+        { week: 'Cumartesi', title: 'Uçtan uca sprint uygulaması ve eksik kapama', duration: '90 dk', durationMins: 90 },
+        { week: 'Pazar', title: 'Hafta sonu genel tekrar ve final çıktısı teslimi', duration: '60 dk', durationMins: 60 },
       ],
       resources: [
         { type: 'Uygulama', title: 'Yoğun Uygulama ve Problem Çözüm Seti', duration: '60 dk', durationMins: 60, tag: 'Pratik' },
@@ -44,20 +66,23 @@ export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
       ],
     },
     B: {
-      title: 'Dengeli & Sürdürülebilir',
-      duration: '4 Hafta',
+      title: 'Dengeli & Sürdürülebilir (7 Gün)',
+      duration: '1 Hafta · 7 Gün',
       pace: 'Dengeli Tempo · Günde 45-60 dk',
-      desc: 'Ders/sınav temposunu bozmadan her gün 45-60 dakikalık odak bloklarıyla ilerleyen en ideal rota.',
+      desc: 'Ders/iş temposunu bozmadan 7 gün boyunca 45-60 dakikalık odak bloklarıyla ilerleyen en dengeli haftalık rota.',
       dailyTasks: [
         { time: '09:30', title: 'Konu anlatımı ve temel mantık okuması', duration: '45 dk', durationMins: 45 },
         { time: '14:00', title: 'Kavram pekiştirme: 3 temel uygulama alıştırması', duration: '40 dk', durationMins: 40 },
         { time: '19:30', title: 'Günün pratiği ve özet not çıkarma', duration: '50 dk', durationMins: 50 },
       ],
       weeklyTasks: [
-        { week: '1. Hafta', title: 'Temel kavramlar, kurulum ve giriş pratikleri', duration: '4.5 Saat', durationMins: 270 },
-        { week: '2. Hafta', title: 'Orta düzey uygulamalar ve problem çözümü', duration: '6 Saat', durationMins: 360 },
-        { week: '3. Hafta', title: 'Proje mimarisi ve modüler geliştirme', duration: '6.5 Saat', durationMins: 390 },
-        { week: '4. Hafta', title: 'Test, hata ayıklama ve final projesi teslimi', duration: '5 Saat', durationMins: 300 },
+        { week: 'Pazartesi', title: 'Temel kavramlar, yol haritası ve çalışma ortamı hazırlığı', duration: '50 dk', durationMins: 50 },
+        { week: 'Salı', title: 'Ana konuların öğrenilmesi ve özet not çıkarılması', duration: '55 dk', durationMins: 55 },
+        { week: 'Çarşamba', title: 'Rehberli örnekler ve pekiştirme alıştırmaları', duration: '50 dk', durationMins: 50 },
+        { week: 'Perşembe', title: 'Orta düzey uygulamalar ve pratik soru çözümü', duration: '60 dk', durationMins: 60 },
+        { week: 'Cuma', title: 'Küçük modül/proje geliştirme ve ara değerlendirme', duration: '55 dk', durationMins: 55 },
+        { week: 'Cumartesi', title: 'Hafta içi eksik kalan noktaların tamamlanması', duration: '45 dk', durationMins: 45 },
+        { week: 'Pazar', title: 'Haftalık genel tekrar ve gelecek plan hazırlığı', duration: '45 dk', durationMins: 45 },
       ],
       resources: [
         { type: 'Doküman', title: 'Adım Adım Görsel Kavram Rehberi', duration: '30 dk', durationMins: 30, tag: 'Okuma' },
@@ -66,18 +91,22 @@ export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
       ],
     },
     C: {
-      title: 'Esnek & Düşük Riskli',
-      duration: '6 Hafta',
+      title: 'Esnek & Düşük Riskli (7 Gün)',
+      duration: '1 Hafta · 7 Gün',
       pace: 'Esnek Tempo · Tampon Günlü',
-      desc: 'Vize haftaları ve yoğun günler için her hafta 2 gün boş tampon bırakan stres seviyesi düşük plan.',
+      desc: 'Yoğun günler için hafta içi hafif adımlar ve hafta sonu esnek telafi/tampon bırakan stresi düşük 7 günlük plan.',
       dailyTasks: [
         { time: '19:00', title: 'Tek bir ana kavramı örnek üzerinde inceleme', duration: '30 dk', durationMins: 30 },
         { time: '20:00', title: 'Kısa uygulama denemesi ve kontrol', duration: '25 dk', durationMins: 25 },
       ],
       weeklyTasks: [
-        { week: '1-2. Hafta', title: 'Temel kavramlar ve giriş pratikleri (Tampon günlü)', duration: '3.5 Saat', durationMins: 210 },
-        { week: '3-4. Hafta', title: 'Sınav Tamponu: Hafif tekrar ve temel uygulamalar', duration: '4 Saat', durationMins: 240 },
-        { week: '5-6. Hafta', title: 'Proje tamamlama ve genel tekrar', duration: '4.5 Saat', durationMins: 270 },
+        { week: 'Pazartesi', title: 'Hafif başlangıç: Temel konuya giriş ve kısa okuma', duration: '30 dk', durationMins: 30 },
+        { week: 'Salı', title: 'Tek ana kavram üzerinde rehberli pratik', duration: '35 dk', durationMins: 35 },
+        { week: 'Çarşamba', title: 'Hafif tekrar ve kısa örnek incelemesi', duration: '30 dk', durationMins: 30 },
+        { week: 'Perşembe', title: 'Tampon & telafi günü: Yarım kalan adımı tamamlama', duration: '25 dk', durationMins: 25 },
+        { week: 'Cuma', title: 'Mini uygulama alıştırması ve hızlı kontrol', duration: '35 dk', durationMins: 35 },
+        { week: 'Cumartesi', title: 'Esnek hafta sonu toparlama veya dinlenme bloğu', duration: '25 dk', durationMins: 25 },
+        { week: 'Pazar', title: 'Sakin genel özet ve haftayı kapatma', duration: '30 dk', durationMins: 30 },
       ],
       resources: [
         { type: 'Video', title: 'Görsel Anlatımlı Kısa Özet Videosu', duration: '15 dk', durationMins: 15, tag: 'İzleme' },
@@ -87,14 +116,14 @@ export const DEFAULT_ROADMAP_CONFIG: RoadmapConfig = {
   },
   risks: [
     {
-      title: '2. ve 3. Haftada Soyut Kavramlarda Tıkanma Riski',
+      title: 'Hafta Ortasında Soyut Kavramlarda Tıkanma Riski',
       detail:
         'Teoriden pratiğe geçiş aşamasında erteleme sık görülür. Soyut kalmaması için her okumanın arkasına 30 dakikalık küçük uygulama bloğu eklendi.',
     },
     {
-      title: 'Sınav Haftası Çakışma Riski',
+      title: 'Yoğun Günlerde Çakışma Riski',
       detail:
-        'Yoğun haftalarda uzun blokları kaçırmak motivasyon kaybı yaratabilir; aksama durumunda AI Geri Bildirim Asistanı ile tek tıkla sıkıştırma yapabilirsin.',
+        'Yoğun günlerde uzun blokları kaçırmak motivasyon kaybı yaratabilir; aksama durumunda AI Geri Bildirim Asistanı ile tek tıkla sıkıştırma yapabilirsin.',
     },
   ],
 };
@@ -147,11 +176,11 @@ export function createInitialTasks(dateKey: string = DEFAULT_DATE_KEY): RoadmapT
       id: 'w-init-1',
       kind: 'weekly',
       dateKey: 'general',
-      timeLabel: '1. Hafta',
-      title: 'Yol haritası oluştur ve kaynaklarını belirle',
-      duration: '3 Saat',
-      durationMins: 180,
-      tag: 'Planlama',
+      timeLabel: 'Pazartesi',
+      title: 'Yol haritasını netleştir ve temel kaynakları hazırla',
+      duration: '45 dk',
+      durationMins: 45,
+      tag: 'Haftalık',
       resourceType: 'Haftalık',
       done: false,
       source: 'ai',
@@ -161,11 +190,81 @@ export function createInitialTasks(dateKey: string = DEFAULT_DATE_KEY): RoadmapT
       id: 'w-init-2',
       kind: 'weekly',
       dateKey: 'general',
-      timeLabel: '2. Hafta',
-      title: 'Temel pratikleri tamamla',
-      duration: '4 Saat',
-      durationMins: 240,
-      tag: 'Uygulama',
+      timeLabel: 'Salı',
+      title: 'Ana kavramları öğren ve kısa özet notlar çıkar',
+      duration: '50 dk',
+      durationMins: 50,
+      tag: 'Haftalık',
+      resourceType: 'Haftalık',
+      done: false,
+      source: 'ai',
+      feedbackNote: '',
+    },
+    {
+      id: 'w-init-3',
+      kind: 'weekly',
+      dateKey: 'general',
+      timeLabel: 'Çarşamba',
+      title: 'Temel uygulama alıştırmalarını tamamla',
+      duration: '45 dk',
+      durationMins: 45,
+      tag: 'Haftalık',
+      resourceType: 'Haftalık',
+      done: false,
+      source: 'ai',
+      feedbackNote: '',
+    },
+    {
+      id: 'w-init-4',
+      kind: 'weekly',
+      dateKey: 'general',
+      timeLabel: 'Perşembe',
+      title: 'Örnek problem çözümü ve kavram pekiştirme yap',
+      duration: '50 dk',
+      durationMins: 50,
+      tag: 'Haftalık',
+      resourceType: 'Haftalık',
+      done: false,
+      source: 'ai',
+      feedbackNote: '',
+    },
+    {
+      id: 'w-init-5',
+      kind: 'weekly',
+      dateKey: 'general',
+      timeLabel: 'Cuma',
+      title: 'Mini proje/uygulama parçası geliştir ve test et',
+      duration: '60 dk',
+      durationMins: 60,
+      tag: 'Haftalık',
+      resourceType: 'Haftalık',
+      done: false,
+      source: 'ai',
+      feedbackNote: '',
+    },
+    {
+      id: 'w-init-6',
+      kind: 'weekly',
+      dateKey: 'general',
+      timeLabel: 'Cumartesi',
+      title: 'Eksik kalan konuları ve tamamlanmamış görevleri kapat',
+      duration: '45 dk',
+      durationMins: 45,
+      tag: 'Haftalık',
+      resourceType: 'Haftalık',
+      done: false,
+      source: 'ai',
+      feedbackNote: '',
+    },
+    {
+      id: 'w-init-7',
+      kind: 'weekly',
+      dateKey: 'general',
+      timeLabel: 'Pazar',
+      title: 'Haftalık genel tekrar ve ilerleme değerlendirmesi yap',
+      duration: '40 dk',
+      durationMins: 40,
+      tag: 'Haftalık',
       resourceType: 'Haftalık',
       done: false,
       source: 'ai',

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -10,7 +10,6 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
-  MailCheck,
   Menu,
   RotateCcw,
   Sparkles,
@@ -53,6 +52,8 @@ import {
   createInitialTasks,
   DEFAULT_DATE_KEY,
   DEFAULT_ROADMAP_CONFIG,
+  getTodayDateKey,
+  WEEK_DAY_NAMES,
 } from './data/defaultRoadmap';
 import {
   ExtractedEmailTask,
@@ -69,12 +70,13 @@ import {
 import { DashboardView } from './components/DashboardView';
 import { BuilderView } from './components/BuilderView';
 import { SeraView } from './components/SeraView';
-import { EmailControlModal } from './components/EmailControlModal';
 import { ExportModal } from './components/ExportModal';
 import { ApiKeyModal } from './components/ApiKeyModal';
 import { AuthOnboardingScreen } from './components/AuthOnboardingScreen';
 import {
+  buildLocalDailyTasksForDate,
   ClientApiError,
+  generateDailyTasksWithGemini,
   hasUserApiKey,
   MISSING_API_KEY_MESSAGE,
   revisePlanWithGemini,
@@ -129,10 +131,36 @@ export default function App() {
     createInitialTasks(DEFAULT_DATE_KEY)
   );
   const [feedbackHistory, setFeedbackHistory] = useState<FeedbackEntry[]>([]);
-  const [selectedDateKey, setSelectedDateKey] = useState<string>(DEFAULT_DATE_KEY);
+  const [todayDateKey, setTodayDateKey] = useState<string>(() => getTodayDateKey());
+  const [selectedDateKey, setSelectedDateKey] = useState<string>(() => getTodayDateKey());
+  const [cloudTasksLoaded, setCloudTasksLoaded] = useState<boolean>(false);
+  const [generatingDailyTasks, setGeneratingDailyTasks] = useState<boolean>(false);
+  const autoFilledDatesRef = useRef<Set<string>>(new Set());
 
-  const [emailModalOpen, setEmailModalOpen] = useState(false);
-  const [emailModalTab, setEmailModalTab] = useState<'verify' | 'scan'>('verify');
+  useEffect(() => {
+    const syncToday = () => {
+      const latestToday = getTodayDateKey();
+      setTodayDateKey((prevToday) => {
+        if (prevToday !== latestToday) {
+          setSelectedDateKey((prevSelected) =>
+            prevSelected === prevToday ? latestToday : prevSelected
+          );
+          return latestToday;
+        }
+        return prevToday;
+      });
+    };
+
+    const intervalId = setInterval(syncToday, 60_000);
+    window.addEventListener('focus', syncToday);
+    document.addEventListener('visibilitychange', syncToday);
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('focus', syncToday);
+      document.removeEventListener('visibilitychange', syncToday);
+    };
+  }, []);
+
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [userApiKey, setUserApiKey] = useState<string>(() => {
@@ -184,7 +212,29 @@ export default function App() {
         const parsed: LocalSnapshot = JSON.parse(raw);
         if (parsed.config) setConfig(parsed.config);
         if (Array.isArray(parsed.tasks) && parsed.tasks.length > 0) {
-          setTasks(parsed.tasks);
+          const hasLegacyDefaultWeekly = parsed.tasks.some(
+            (t) =>
+              t.kind === 'weekly' &&
+              (t.id === 'w-init-1' || t.id === 'w-init-2') &&
+              /^\d+.*\.?\s*Hafta$/i.test(t.timeLabel)
+          );
+          if (hasLegacyDefaultWeekly) {
+            const nonInitWeekly = parsed.tasks.filter(
+              (t) => !(t.kind === 'weekly' && (t.id === 'w-init-1' || t.id === 'w-init-2'))
+            );
+            const sevenDayWeekly = createInitialTasks(getTodayDateKey()).filter(
+              (t) => t.kind === 'weekly'
+            );
+            setTasks([...nonInitWeekly, ...sevenDayWeekly]);
+          } else {
+            setTasks(
+              parsed.tasks.map((t, idx) =>
+                t.kind === 'weekly' && /^\d+(\s*-\s*\d+)?\.?\s*hafta/i.test(t.timeLabel)
+                  ? { ...t, timeLabel: WEEK_DAY_NAMES[idx % WEEK_DAY_NAMES.length] }
+                  : t
+              )
+            );
+          }
         }
         if (Array.isArray(parsed.feedbackHistory)) {
           setFeedbackHistory(parsed.feedbackHistory);
@@ -328,7 +378,11 @@ export default function App() {
 
   // Firestore canlı abonelikleri (giriş yapıldığında)
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) return;
+    if (!firebaseUser || !firebaseUser.emailVerified) {
+      setCloudTasksLoaded(true);
+      return;
+    }
+    setCloudTasksLoaded(false);
 
     const uid = firebaseUser.uid;
     const roadmapRef = doc(db, 'users', uid, 'roadmaps', 'main');
@@ -391,6 +445,7 @@ export default function App() {
           };
         });
         setTasks(loaded);
+        setCloudTasksLoaded(true);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/tasks`)
     );
@@ -851,6 +906,10 @@ export default function App() {
 
   // Silme
   const handleDeleteTask = async (taskId: string) => {
+    const deleting = tasks.find((t) => t.id === taskId);
+    if (deleting && deleting.kind === 'daily') {
+      autoFilledDatesRef.current.add(deleting.dateKey);
+    }
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
     if (firebaseUser && firebaseUser.emailVerified) {
       try {
@@ -865,6 +924,153 @@ export default function App() {
     }
     notify('Öğe programdan kaldırıldı.');
   };
+
+  // Günlük Kısım İçin AI Otomatik Görev Üretimi
+  const handleGenerateDailyTasks = useCallback(
+    async (targetDateKey: string, isAuto = false) => {
+      const cleanDateKey = (targetDateKey || todayDateKey).trim() || todayDateKey;
+      if (!isAuto && !hasUserApiKey(userApiKey)) {
+        notify(MISSING_API_KEY_MESSAGE, true);
+        setApiKeyModalOpen(true);
+        return;
+      }
+
+      const [y, m, d] = cleanDateKey.split('-').map(Number);
+      const dateObj = y && m && d ? new Date(y, m - 1, d) : new Date();
+      const weekdayLabel = WEEK_DAY_NAMES[(dateObj.getDay() + 6) % 7];
+      const matchingWeekly = tasks.find(
+        (t) => t.kind === 'weekly' && t.timeLabel.toLowerCase() === weekdayLabel.toLowerCase()
+      );
+      const existingDailyTitles = tasks
+        .filter((t) => t.kind === 'daily' && t.dateKey === cleanDateKey)
+        .map((t) => t.title);
+
+      setGeneratingDailyTasks(true);
+      try {
+        let generatedItems;
+        let durationMs = 0;
+        let usedLocalFallback = false;
+
+        if (isAuto && !hasUserApiKey(userApiKey)) {
+          generatedItems = buildLocalDailyTasksForDate({
+            goal: config.goal,
+            hours: config.hours,
+            style: config.style,
+            constraints: config.constraints,
+            weekdayLabel,
+            weeklyFocusTitle: matchingWeekly?.title,
+          });
+          usedLocalFallback = true;
+        } else {
+          const res = await generateDailyTasksWithGemini(
+            {
+              goal: config.goal,
+              hours: config.hours,
+              style: config.style,
+              constraints: config.constraints,
+              dateKey: cleanDateKey,
+              weekdayLabel,
+              weeklyFocusTitle: matchingWeekly?.title,
+              existingDailyTitles,
+            },
+            userApiKey
+          );
+          generatedItems = res.tasks;
+          durationMs = res.durationMs;
+          usedLocalFallback = res.usedLocalFallback;
+        }
+
+        const createdDaily: RoadmapTask[] = generatedItems.map((item) => ({
+          id: makeSafeId('dayai'),
+          kind: 'daily',
+          dateKey: cleanDateKey,
+          timeLabel: (item.timeLabel || '18:00').slice(0, 40),
+          title: item.title.slice(0, 240),
+          duration: (item.duration || `${item.durationMins || 30} dk`).slice(0, 40),
+          durationMins: Math.min(600, Math.max(10, Number(item.durationMins) || 30)),
+          tag: (item.tag || 'Odak').slice(0, 40),
+          resourceType: 'Görev',
+          done: false,
+          source: 'ai',
+          feedbackNote: '',
+        }));
+
+        setTasks((prev) => [...createdDaily, ...prev]);
+
+        if (firebaseUser && firebaseUser.emailVerified) {
+          try {
+            const batch = writeBatch(db);
+            for (const t of createdDaily) {
+              batch.set(doc(db, 'users', firebaseUser.uid, 'tasks', t.id), {
+                ownerId: firebaseUser.uid,
+                kind: t.kind,
+                dateKey: t.dateKey,
+                timeLabel: t.timeLabel,
+                title: t.title,
+                duration: t.duration,
+                durationMins: t.durationMins,
+                tag: t.tag,
+                resourceType: t.resourceType,
+                done: t.done,
+                source: t.source,
+                feedbackNote: t.feedbackNote,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            await batch.commit();
+          } catch (err) {
+            console.error('Daily AI tasks Firestore sync failed:', err);
+          }
+        }
+
+        if (!isAuto) {
+          if (usedLocalFallback) {
+            notify(`${weekdayLabel} için günlük görevler planınıza eklendi!`);
+          } else {
+            notify(`${weekdayLabel} için ${createdDaily.length} AI görevi ${durationMs} ms içinde eklendi!`);
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Günlük AI görevleri üretilemedi.';
+        if (!isAuto) {
+          notify(msg, true);
+          if (
+            err instanceof ClientApiError &&
+            (err.code === 'API_KEY_REQUIRED' || err.code === 'API_KEY_INVALID')
+          ) {
+            setApiKeyModalOpen(true);
+          }
+        }
+      } finally {
+        setGeneratingDailyTasks(false);
+      }
+    },
+    [config.constraints, config.goal, config.hours, config.style, firebaseUser, notify, tasks, todayDateKey, userApiKey]
+  );
+
+  // Seçili günde günlük görev yoksa sadece Günlük kısım için otomatik AI görev oluştur
+  useEffect(() => {
+    if (!authReady || !onboardingDone || !cloudTasksLoaded || view !== 'dashboard') return;
+    if (generatingDailyTasks) return;
+
+    const hasDailyForSelected = tasks.some(
+      (t) => t.kind === 'daily' && t.dateKey === selectedDateKey
+    );
+    if (!hasDailyForSelected && !autoFilledDatesRef.current.has(selectedDateKey)) {
+      autoFilledDatesRef.current.add(selectedDateKey);
+      void handleGenerateDailyTasks(selectedDateKey, true);
+    }
+  }, [
+    authReady,
+    cloudTasksLoaded,
+    generatingDailyTasks,
+    handleGenerateDailyTasks,
+    onboardingDone,
+    selectedDateKey,
+    tasks,
+    view,
+  ]);
 
   // E-posta Taramasından Çıkan Görevleri Programa Ekleme
   const handleAddScannedTasks = async (
@@ -1158,20 +1364,28 @@ export default function App() {
         source: 'ai' as const,
         feedbackNote: '',
       })),
-      ...sc.weeklyTasks.map((w) => ({
-        id: makeSafeId(`w${key}`),
-        kind: 'weekly' as const,
-        dateKey: 'general',
-        timeLabel: w.week.slice(0, 40),
-        title: w.title.slice(0, 240),
-        duration: w.duration.slice(0, 40),
-        durationMins: Math.min(600, Math.max(15, w.durationMins || 180)),
-        tag: 'Haftalık',
-        resourceType: 'Haftalık',
-        done: false,
-        source: 'ai' as const,
-        feedbackNote: '',
-      })),
+      ...WEEK_DAY_NAMES.map((dayName, idx) => {
+        const w = sc.weeklyTasks[idx] || sc.weeklyTasks[sc.weeklyTasks.length - 1];
+        const rawWeek = String(w?.week || '').trim();
+        const label =
+          !rawWeek || /^\d+(\s*-\s*\d+)?\.?\s*hafta/i.test(rawWeek)
+            ? dayName
+            : rawWeek;
+        return {
+          id: makeSafeId(`w${key}`),
+          kind: 'weekly' as const,
+          dateKey: 'general',
+          timeLabel: label.slice(0, 40),
+          title: (w?.title || `${goal}: ${dayName} çalışma bloğu`).slice(0, 240),
+          duration: (w?.duration || '45 dk').slice(0, 40),
+          durationMins: Math.min(600, Math.max(15, w?.durationMins || 45)),
+          tag: 'Haftalık',
+          resourceType: 'Haftalık',
+          done: false,
+          source: 'ai' as const,
+          feedbackNote: '',
+        };
+      }),
       ...sc.resources.map((r) => ({
         id: makeSafeId(`r${key}`),
         kind: 'resource' as const,
@@ -1211,6 +1425,7 @@ export default function App() {
     const manualKept = tasks.filter((t) => t.source === 'manual');
     const oldAiIds = tasks.filter((t) => t.source !== 'manual').map((t) => t.id);
 
+    autoFilledDatesRef.current.add(selectedDateKey);
     setTasks([...generatedTasks, ...manualKept]);
     await persistConfig({
       ...config,
@@ -1317,11 +1532,14 @@ export default function App() {
     localStorage.removeItem(LOCAL_STORAGE_KEY);
     const identityKey = firebaseUser?.uid || 'guest';
     localStorage.removeItem(`${ONBOARDING_DONE_PREFIX}${identityKey}`);
-    const initialTasks = createInitialTasks(DEFAULT_DATE_KEY);
+    const freshToday = getTodayDateKey();
+    const initialTasks = createInitialTasks(freshToday);
+    autoFilledDatesRef.current.clear();
     setConfig(DEFAULT_ROADMAP_CONFIG);
     setTasks(initialTasks);
     setFeedbackHistory([]);
-    setSelectedDateKey(DEFAULT_DATE_KEY);
+    setTodayDateKey(freshToday);
+    setSelectedDateKey(freshToday);
     setOnboardingDone(false);
     if (firebaseUser && firebaseUser.emailVerified) {
       await persistConfig(DEFAULT_ROADMAP_CONFIG);
@@ -1368,22 +1586,6 @@ export default function App() {
         onClose={() => setApiKeyModalOpen(false)}
         onSaveKey={handleSaveApiKey}
         onClearKey={handleClearApiKey}
-      />
-
-      {/* E-posta Kontrol Merkezi Modalı */}
-      <EmailControlModal
-        open={emailModalOpen}
-        initialTab={emailModalTab}
-        user={userProfile}
-        activeGoal={config.goal}
-        selectedDateKey={selectedDateKey}
-        userApiKey={userApiKey}
-        onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
-        onClose={() => setEmailModalOpen(false)}
-        onGoogleSignIn={handleGoogleSignIn}
-        onSignOut={handleSignOut}
-        onAddScannedTasks={handleAddScannedTasks}
-        onNotify={notify}
       />
 
       {/* Ajanda Dışa Aktarma Modalı */}
@@ -1574,22 +1776,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  setEmailModalTab('verify');
-                  setEmailModalOpen(true);
-                  setMobileMenuOpen(false);
-                }}
-                className="w-full flex items-center justify-between px-3.5 py-3 rounded-2xl border border-transparent text-xs font-display font-semibold text-vanilla/75 hover:bg-white/10 hover:text-vanilla transition cursor-pointer whitespace-nowrap"
-              >
-                <span className="flex items-center gap-3">
-                  <MailCheck className="w-4 h-4 text-blush" />
-                  <span>E-posta Kontrolü</span>
-                </span>
-                <ArrowRight className="w-3.5 h-3.5 opacity-60" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
                   setExportModalOpen(true);
                   setMobileMenuOpen(false);
                 }}
@@ -1679,7 +1865,10 @@ export default function App() {
             tasks={tasks}
             feedbackHistory={feedbackHistory}
             selectedDateKey={selectedDateKey}
+            todayDateKey={todayDateKey}
             hasApiKey={apiKeyReady}
+            generatingDailyTasks={generatingDailyTasks}
+            onGenerateDailyTasks={() => void handleGenerateDailyTasks(selectedDateKey, false)}
             onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
             onSelectDateKey={setSelectedDateKey}
             onToggleTask={handleToggleTask}
@@ -1690,10 +1879,6 @@ export default function App() {
             onCopyAgenda={handleCopyAgenda}
             onOpenBuilder={() => setView('builder')}
             onOpenSera={() => setView('sera')}
-            onOpenEmailControl={(tab = 'verify') => {
-              setEmailModalTab(tab);
-              setEmailModalOpen(true);
-            }}
           />
         )}
 

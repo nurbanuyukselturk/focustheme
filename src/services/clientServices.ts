@@ -7,6 +7,7 @@ import {
   ScenarioKey,
   ScenarioPlan,
 } from '../types';
+import { getTodayDateKey, WEEK_DAY_NAMES } from '../data/defaultRoadmap';
 
 const MODEL_NAME = 'gemini-3.5-flash-lite';
 const SECONDARY_FALLBACK_MODEL = 'gemini-3.8-flash';
@@ -202,12 +203,26 @@ function buildLocalFallbackRoadmap(params: {
     return list;
   };
 
+  const sprintDailyMins = Math.min(150, Math.max(45, Math.round((sprintWeeklyHours * 60) / 7)));
+  const flexDailyMins = Math.min(90, Math.max(20, Math.round((flexWeeklyHours * 60) / 7)));
+
+  const buildSevenDayPlan = (
+    dailyMins: number,
+    tasksByDay: string[]
+  ): Array<{ week: string; title: string; duration: string; durationMins: number }> =>
+    WEEK_DAY_NAMES.map((dayName, idx) => ({
+      week: dayName,
+      title: tasksByDay[idx],
+      duration: `${dailyMins} dk`,
+      durationMins: dailyMins,
+    }));
+
   const scenarios: Record<ScenarioKey, ScenarioPlan> = {
     A: {
-      title: `${goal} · Hızlı & Yoğun Sprint`,
-      duration: '2 Hafta',
+      title: `${goal} · Hızlı & Yoğun 7 Gün`,
+      duration: '1 Hafta · 7 Gün',
       pace: `Yüksek Tempo · Haftalık ~${sprintWeeklyHours} saat`,
-      desc: `${goal} hedefini kısa sürede somut çıktıya dönüştürmek için yoğun odak bloklarıyla kurgulanan hızlandırılmış rota.${
+      desc: `${goal} hedefini 7 gün içinde somut çıktıya dönüştürmek için yoğun odak bloklarıyla kurgulanan hızlandırılmış 1 haftalık rota.${
         hasCustomConstraints ? ` (${constraints})` : ''
       }`,
       dailyTasks: [
@@ -230,27 +245,22 @@ function buildLocalFallbackRoadmap(params: {
           durationMins: 35,
         },
       ],
-      weeklyTasks: [
-        {
-          week: '1. Hafta',
-          title: `${goal} temel yapıtaşları ve yoğun giriş pratikleri`,
-          duration: `${Math.ceil(sprintWeeklyHours / 2)} Saat`,
-          durationMins: Math.ceil(sprintWeeklyHours / 2) * 60,
-        },
-        {
-          week: '2. Hafta',
-          title: `${goal} ileri seviye uygulama ve bitirme teslimi`,
-          duration: `${Math.floor(sprintWeeklyHours / 2) || sprintWeeklyHours} Saat`,
-          durationMins: (Math.floor(sprintWeeklyHours / 2) || sprintWeeklyHours) * 60,
-        },
-      ],
+      weeklyTasks: buildSevenDayPlan(sprintDailyMins, [
+        `${goal}: Hedef belirleme ve çekirdek kavramlara hızlı giriş`,
+        `${goal}: Temel yapıtaşları ve ilk odaklı uygulama`,
+        `${goal}: Orta seviye konular ve problem çözme sprinti`,
+        `${goal}: Gerçek örnek üzerinde yoğun pratik geliştirme`,
+        `${goal}: İleri seviye alıştırmalar ve hata kontrolü`,
+        `${goal}: Ana çıktı/proje tamamlama ve test`,
+        `${goal}: Haftalık genel tekrar ve final teslimi`,
+      ]),
       resources: buildStyleResources('Yoğun'),
     },
     B: {
-      title: `${goal} · Dengeli & Sürdürülebilir`,
-      duration: '4 Hafta',
+      title: `${goal} · Dengeli 7 Günlük Plan`,
+      duration: '1 Hafta · 7 Gün',
       pace: `Dengeli Tempo · Haftalık ${hours} saat (${balancedDailyMins} dk/gün)`,
-      desc: `Haftalık ${hours} saatlik bütçeni aşmadan ${style} tercihine göre adım adım ilerleyen en dengeli yol haritası.${
+      desc: `Haftalık ${hours} saatlik bütçeni aşmadan ${style} tercihine göre 7 güne dengeli yayılan 1 haftalık yol haritası.${
         hasCustomConstraints ? ` Kısıt notu: ${constraints}` : ''
       }`,
       dailyTasks: [
@@ -273,39 +283,22 @@ function buildLocalFallbackRoadmap(params: {
           durationMins: 25,
         },
       ],
-      weeklyTasks: [
-        {
-          week: '1. Hafta',
-          title: `${goal}: Temel kavramlar ve çalışma ortamı hazırlığı`,
-          duration: `${hours} Saat`,
-          durationMins: hours * 60,
-        },
-        {
-          week: '2. Hafta',
-          title: `${goal}: Orta düzey konular ve düzenli alıştırmalar`,
-          duration: `${hours} Saat`,
-          durationMins: hours * 60,
-        },
-        {
-          week: '3. Hafta',
-          title: `${goal}: Gerçekçi örnekler ve modüler proje geliştirme`,
-          duration: `${hours} Saat`,
-          durationMins: hours * 60,
-        },
-        {
-          week: '4. Hafta',
-          title: `${goal}: Genel tekrar, eksik kapama ve sonuç değerlendirmesi`,
-          duration: `${hours} Saat`,
-          durationMins: hours * 60,
-        },
-      ],
+      weeklyTasks: buildSevenDayPlan(balancedDailyMins, [
+        `${goal}: Temel kavramlar ve çalışma ortamı hazırlığı`,
+        `${goal}: Ana başlıkların öğrenilmesi ve özet notlar`,
+        `${goal}: Rehberli alıştırmalar ve kavram pekiştirme`,
+        `${goal}: Orta düzey uygulama ve örnek çözümleri`,
+        `${goal}: Modüler proje/pratik geliştirme`,
+        `${goal}: Eksik kapama ve tamamlanmamış adımları bitirme`,
+        `${goal}: Genel tekrar ve haftalık değerlendirme`,
+      ]),
       resources: buildStyleResources('Dengeli'),
     },
     C: {
-      title: `${goal} · Esnek & Düşük Riskli`,
-      duration: '6 Hafta',
+      title: `${goal} · Esnek 7 Günlük Plan`,
+      duration: '1 Hafta · 7 Gün',
       pace: `Esnek Tempo · Haftalık ${flexWeeklyHours} saat · Tampon Günlü`,
-      desc: `Yoğun günler ve beklenmedik aksamalar için haftalık ekstra tampon bırakan, stresi düşük sürdürülebilir plan.${
+      desc: `Yoğun günler için esnek tampon bırakan, stresi düşük sürdürülebilir 1 haftalık 7 günlük plan.${
         hasCustomConstraints ? ` (${constraints})` : ''
       }`,
       dailyTasks: [
@@ -322,26 +315,15 @@ function buildLocalFallbackRoadmap(params: {
           durationMins: 20,
         },
       ],
-      weeklyTasks: [
-        {
-          week: '1-2. Hafta',
-          title: `${goal}: Temel giriş ve hafif başlangıç blokları (tampon günlü)`,
-          duration: `${flexWeeklyHours} Saat`,
-          durationMins: flexWeeklyHours * 60,
-        },
-        {
-          week: '3-4. Hafta',
-          title: `${goal}: Kavram pekiştirme ve esnek telafi günleri`,
-          duration: `${flexWeeklyHours} Saat`,
-          durationMins: flexWeeklyHours * 60,
-        },
-        {
-          week: '5-6. Hafta',
-          title: `${goal}: Mini proje tamamlama ve sakin genel tekrar`,
-          duration: `${flexWeeklyHours} Saat`,
-          durationMins: flexWeeklyHours * 60,
-        },
-      ],
+      weeklyTasks: buildSevenDayPlan(flexDailyMins, [
+        `${goal}: Hafif başlangıç ve ilk temel okuma`,
+        `${goal}: Tek ana kavram üzerinde kısa pratik`,
+        `${goal}: Kavram pekiştirme ve örnek incelemesi`,
+        `${goal}: Tampon gün · Yarım kalan adımları tamamlama`,
+        `${goal}: Kısa uygulama alıştırması ve kontrol`,
+        `${goal}: Esnek hafta sonu toparlama bloğu`,
+        `${goal}: Sakin genel tekrar ve haftayı kapatma`,
+      ]),
       resources: buildStyleResources('Esnek'),
     },
   };
@@ -568,7 +550,7 @@ export async function scanEmailWithGemini(
   const subject = params.subject.trim();
   const body = params.body.trim();
   const goal = params.goal.trim() || 'Genel Çalışma Planı';
-  const dateKey = params.dateKey.trim() || '2026-12-01';
+  const dateKey = params.dateKey.trim() || getTodayDateKey();
 
   if (!body && !subject) {
     throw new ClientApiError(
@@ -692,10 +674,15 @@ export async function generateRoadmapWithGemini(
       },
       weeklyTasks: {
         type: Type.ARRAY,
+        description:
+          'Tam 7 günlük (1 haftalık) plan maddeleri: Pazartesi, Salı, Çarşamba, Perşembe, Cuma, Cumartesi, Pazar.',
         items: {
           type: Type.OBJECT,
           properties: {
-            week: { type: Type.STRING },
+            week: {
+              type: Type.STRING,
+              description: 'Sadece haftanın günü: Pazartesi, Salı, Çarşamba, Perşembe, Cuma, Cumartesi veya Pazar',
+            },
             title: { type: Type.STRING },
             duration: { type: Type.STRING },
             durationMins: { type: Type.INTEGER },
@@ -730,7 +717,7 @@ export async function generateRoadmapWithGemini(
       ai,
       `Hedef: ${goal}\nHaftalık Süre: ${hours} saat\nÖğrenme Tarzı: ${style}\nKısıtlar: ${constraints}`,
       {
-        systemInstruction: `Sen "Akıllı Yol Haritası ve Risk Analiz Asistanı"sın. Kullanıcının hedefi, haftalık saati (${hours} saat), tarzı (${style}) ve kısıtlarına göre Tree of Thoughts tekniğiyle 3 net strateji üret: A (Hızlı & Yoğun), B (Dengeli & Sürdürülebilir), C (Esnek & Düşük Riskli). Her senaryoya 2-3 günlük görev, 2-3 haftalık hedef ve 2-3 kaynak ekle. Ardından Self-Critique ile 2 gerçekçi risk ve çözüm önerisi yaz. Kısa, pratik ve doğal Türkçe üret.`,
+        systemInstruction: `Sen "Akıllı Yol Haritası ve Risk Analiz Asistanı"sın. Kullanıcının hedefi, haftalık saati (${hours} saat), tarzı (${style}) ve kısıtlarına göre Tree of Thoughts tekniğiyle 3 net strateji üret: A (Hızlı & Yoğun), B (Dengeli & Sürdürülebilir), C (Esnek & Düşük Riskli). ÖNEMLİ: Her senaryo SADECE 1 haftalık (7 günlük) plan olmalıdır ("2 Hafta", "4 Hafta", "1. Hafta", "2. Hafta" YAZMA). Her senaryoya 2-3 günlük görev, weeklyTasks dizisine tam 7 günlük plan (week alanı sırasıyla Pazartesi, Salı, Çarşamba, Perşembe, Cuma, Cumartesi, Pazar olacak şekilde) ve 2-3 kaynak ekle. Ardından Self-Critique ile 2 gerçekçi risk ve çözüm önerisi yaz. Kısa, pratik ve doğal Türkçe üret.`,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -762,8 +749,38 @@ export async function generateRoadmapWithGemini(
       (data) => Boolean(data?.scenarios?.A && data?.scenarios?.B && data?.scenarios?.C)
     );
 
+    const normalizeScenarioSevenDays = (sc: ScenarioPlan): ScenarioPlan => {
+      const rawWeekly = Array.isArray(sc.weeklyTasks) ? sc.weeklyTasks : [];
+      const sevenDays = WEEK_DAY_NAMES.map((dayName, idx) => {
+        const src = rawWeekly[idx] || rawWeekly[rawWeekly.length - 1];
+        const mins = Math.min(600, Math.max(15, Number(src?.durationMins) || 45));
+        const rawWeek = String(src?.week ?? '').trim();
+        const useDayName =
+          !rawWeek || /^\d+(\s*-\s*\d+)?\.?\s*hafta/i.test(rawWeek) ? dayName : rawWeek;
+        return {
+          week: useDayName,
+          title:
+            String(src?.title ?? '').trim() ||
+            `${goal}: ${dayName} çalışma ve pekiştirme bloğu`,
+          duration: String(src?.duration ?? '').trim() || `${mins} dk`,
+          durationMins: mins,
+        };
+      });
+      return {
+        ...sc,
+        duration: '1 Hafta · 7 Gün',
+        weeklyTasks: sevenDays,
+      };
+    };
+
+    const normalizedScenarios: Record<ScenarioKey, ScenarioPlan> = {
+      A: normalizeScenarioSevenDays(parsed.scenarios!.A),
+      B: normalizeScenarioSevenDays(parsed.scenarios!.B),
+      C: normalizeScenarioSevenDays(parsed.scenarios!.C),
+    };
+
     return {
-      scenarios: parsed.scenarios!,
+      scenarios: normalizedScenarios,
       risks: Array.isArray(parsed.risks) ? parsed.risks : [],
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
       usedLocalFallback: false,
@@ -845,7 +862,7 @@ function buildLocalFallbackRevision(params: {
           {
             id: 'fallback-base-1',
             kind: 'daily' as const,
-            dateKey: '2026-12-01',
+            dateKey: getTodayDateKey(),
             timeLabel: '19:00',
             title: `${cleanGoal}: Odaklı çalışma ve kısa tekrar`,
             duration: '30 dk',
@@ -995,7 +1012,7 @@ export async function revisePlanWithGemini(
         feedback,
         goal: params.goal || 'Çalışma Planı',
         style: params.style || 'Uygulama / Proje',
-        dateKey: params.dateKey || '2026-12-01',
+        dateKey: params.dateKey || getTodayDateKey(),
         currentDailyTasks: params.currentTasks.map((t) => ({
           timeLabel: t.timeLabel,
           title: t.title,
@@ -1159,3 +1176,171 @@ export async function revisePlanWithGemini(
     };
   }
 }
+
+export interface GeneratedDailyTaskItem {
+  timeLabel: string;
+  title: string;
+  duration: string;
+  durationMins: number;
+  tag: string;
+}
+
+export function buildLocalDailyTasksForDate(params: {
+  goal: string;
+  hours: number;
+  style: string;
+  constraints: string;
+  weekdayLabel: string;
+  weeklyFocusTitle?: string;
+}): GeneratedDailyTaskItem[] {
+  const goal = params.goal.trim() || 'Çalışma Planı';
+  const dailyMins = Math.min(90, Math.max(25, Math.round(((Number(params.hours) || 6) * 60) / 7)));
+  const hasEveningConstraint = /akşam|gece|işten|okul|hafta içi/i.test(params.constraints || '');
+  const t1 = hasEveningConstraint ? '19:00' : '09:30';
+  const t2 = hasEveningConstraint ? '20:00' : '14:00';
+  const t3 = hasEveningConstraint ? '21:00' : '19:00';
+  const focusNote = params.weeklyFocusTitle
+    ? params.weeklyFocusTitle.replace(`${goal}:`, '').trim()
+    : `${params.weekdayLabel} odak konusu`;
+
+  return [
+    {
+      timeLabel: t1,
+      title: `${goal}: ${focusNote} için temel çalışma bloğu`,
+      duration: `${dailyMins} dk`,
+      durationMins: dailyMins,
+      tag: 'Odak',
+    },
+    {
+      timeLabel: t2,
+      title: `${goal}: Öğrenilen kavramları küçük örneklerle pekiştir`,
+      duration: '30 dk',
+      durationMins: 30,
+      tag: params.style.includes('Video') ? 'İzleme' : 'Pratik',
+    },
+    {
+      timeLabel: t3,
+      title: `${goal}: Gün sonu hızlı tekrar ve kısa kontrol listesi`,
+      duration: '20 dk',
+      durationMins: 20,
+      tag: 'Tekrar',
+    },
+  ];
+}
+
+export async function generateDailyTasksWithGemini(
+  params: {
+    goal: string;
+    hours: number;
+    style: string;
+    constraints: string;
+    dateKey: string;
+    weekdayLabel: string;
+    weeklyFocusTitle?: string;
+    existingDailyTitles?: string[];
+  },
+  userApiKey?: string
+): Promise<{
+  tasks: GeneratedDailyTaskItem[];
+  durationMs: number;
+  usedLocalFallback: boolean;
+}> {
+  const startedAt = performance.now();
+  const goal = params.goal.trim() || 'Çalışma Planı';
+  const dateKey = params.dateKey.trim() || getTodayDateKey();
+
+  try {
+    const ai = getBrowserGeminiClient(userApiKey);
+    const parsed = await callGeminiWithFallback<{
+      tasks?: GeneratedDailyTaskItem[];
+    }>(
+      ai,
+      JSON.stringify({
+        goal,
+        weeklyHours: Number(params.hours) || 6,
+        style: params.style || 'Uygulama / Proje',
+        constraints: params.constraints || 'Özel kısıt yok.',
+        dateKey,
+        weekday: params.weekdayLabel,
+        weeklyFocus: params.weeklyFocusTitle || '',
+        avoidDuplicates: (params.existingDailyTitles || []).slice(0, 8),
+      }),
+      {
+        systemInstruction:
+          'Sen "Akıllı Yol Haritası" günlük görev planlayıcısısın. Verilen tarih (dateKey), haftanın günü (weekday), haftalık odak (weeklyFocus), hedef, öğrenme tarzı ve kısıtlara göre SADECE o güne özel 3 net, uygulanabilir Türkçe günlük görev üret. Saatleri (timeLabel, örn. 09:30 / 19:30) gerçekçi belirle ve avoidDuplicates listesindeki görevleri tekrar etme.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            tasks: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  timeLabel: { type: Type.STRING },
+                  title: { type: Type.STRING },
+                  duration: { type: Type.STRING },
+                  durationMins: { type: Type.INTEGER },
+                  tag: { type: Type.STRING },
+                },
+                required: ['timeLabel', 'title', 'duration', 'durationMins', 'tag'],
+              },
+            },
+          },
+          required: ['tasks'],
+        },
+      },
+      (data) =>
+        Boolean(
+          Array.isArray(data?.tasks) &&
+            data.tasks.some((t) => t && typeof t.title === 'string' && t.title.trim().length > 0)
+        )
+    );
+
+    const cleaned = (parsed.tasks || [])
+      .map((t) => {
+        const mins = Math.min(240, Math.max(10, Number(t?.durationMins) || 30));
+        const title = String(t?.title ?? '').trim().slice(0, 240);
+        if (!title) return null;
+        return {
+          timeLabel: String(t?.timeLabel ?? '').trim().slice(0, 40) || '18:00',
+          title,
+          duration: String(t?.duration ?? '').trim().slice(0, 40) || `${mins} dk`,
+          durationMins: mins,
+          tag: String(t?.tag ?? '').trim().slice(0, 40) || 'Odak',
+        };
+      })
+      .filter((t): t is GeneratedDailyTaskItem => t !== null)
+      .slice(0, 4);
+
+    if (cleaned.length === 0) {
+      throw new Error('Boş günlük görev çıktısı');
+    }
+
+    return {
+      tasks: cleaned,
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: false,
+    };
+  } catch (err) {
+    if (err instanceof ClientApiError && err.code === 'API_KEY_REQUIRED') {
+      throw err;
+    }
+    if (isAuthOrKeyError(err)) {
+      throw normalizeGeminiError(err, 'Gemini API anahtarı geçersiz.');
+    }
+    return {
+      tasks: buildLocalDailyTasksForDate({
+        goal,
+        hours: params.hours,
+        style: params.style,
+        constraints: params.constraints,
+        weekdayLabel: params.weekdayLabel,
+        weeklyFocusTitle: params.weeklyFocusTitle,
+      }),
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+      usedLocalFallback: true,
+    };
+  }
+}
+
