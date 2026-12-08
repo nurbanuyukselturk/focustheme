@@ -1,4 +1,4 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import {
   EmailCheckResult,
   EmailScanResult,
@@ -8,8 +8,8 @@ import {
   ScenarioPlan,
 } from '../types';
 
-const MODEL_NAME = 'gemini-4-hydrogen';
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+const MODEL_NAME = 'gemini-2.5-flash';
+const SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 
 export const MISSING_API_KEY_MESSAGE =
   'AI özelliklerini kullanmak için kendi Gemini API anahtarınızı girin, buradan ücretsiz alabilirsiniz: https://aistudio.google.com/apikey';
@@ -63,21 +63,6 @@ function isAuthOrKeyError(err: unknown): boolean {
   );
 }
 
-function isTransientDemandError(err: unknown): boolean {
-  const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status: unknown }).status) : 0;
-  const msg = extractRawErrorMessage(err);
-  return (
-    status === 503 ||
-    status === 429 ||
-    status === 500 ||
-    status === 502 ||
-    status === 504 ||
-    /\b(503|429|500|502|504)\b|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again later|rate limit|quota|network|fetch/i.test(
-      msg
-    )
-  );
-}
-
 function normalizeGeminiError(err: unknown, fallbackMessage: string): ClientApiError {
   if (err instanceof ClientApiError) return err;
   const msg = extractRawErrorMessage(err);
@@ -112,42 +97,42 @@ interface GenerateConfigBase {
   responseSchema: unknown;
 }
 
-async function callGeminiWithFallback(
+function parseModelJson<T>(rawText?: string): T {
+  const trimmed = (rawText ?? '').trim();
+  const unwrapped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  return JSON.parse(unwrapped || '{}') as T;
+}
+
+async function callGeminiWithFallback<T>(
   ai: GoogleGenAI,
   contents: string,
-  config: GenerateConfigBase
-) {
-  try {
-    return await ai.models.generateContent({
-      model: MODEL_NAME,
+  config: GenerateConfigBase,
+  validate: (parsed: T) => boolean
+): Promise<T> {
+  const invokeAndParse = async (model: string): Promise<T> => {
+    const response = await ai.models.generateContent({
+      model,
       contents,
-      config: {
-        ...config,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      } as Parameters<typeof ai.models.generateContent>[0]['config'],
+      config: config as Parameters<typeof ai.models.generateContent>[0]['config'],
     });
+    const parsed = parseModelJson<T>(response.text);
+    if (!validate(parsed)) {
+      throw new Error(`Eksik veya geçersiz model çıktısı (${model})`);
+    }
+    return parsed;
+  };
+
+  try {
+    return await invokeAndParse(MODEL_NAME);
   } catch (primaryErr) {
-    if (isAuthOrKeyError(primaryErr) || !isTransientDemandError(primaryErr)) {
+    if (isAuthOrKeyError(primaryErr)) {
       throw primaryErr;
     }
-
-    let lastErr: unknown = primaryErr;
-    for (const fallbackModel of FALLBACK_MODELS) {
-      try {
-        // Gemini 2.5 serisi thinkingLevel parametresini desteklemediği için thinkingConfig olmadan çağrılır
-        return await ai.models.generateContent({
-          model: fallbackModel,
-          contents,
-          config: config as Parameters<typeof ai.models.generateContent>[0]['config'],
-        });
-      } catch (fallbackErr) {
-        lastErr = fallbackErr;
-        if (isAuthOrKeyError(fallbackErr) || !isTransientDemandError(fallbackErr)) {
-          throw fallbackErr;
-        }
-      }
-    }
-    throw lastErr;
+    // Birincil gemini-2.5-flash başarısız olursa hemen yerel şablona düşme; ikinci gerçek API isteğini gemini-2.5-flash-lite'a at
+    return await invokeAndParse(SECONDARY_FALLBACK_MODEL);
   }
 }
 
@@ -593,7 +578,7 @@ export async function scanEmailWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await callGeminiWithFallback(
+    const parsed = await callGeminiWithFallback<Partial<Omit<EmailScanResult, 'durationMs'>>>(
       ai,
       `Tarih: ${dateKey}\nHedef: ${goal}\nE-posta Konusu: ${subject || '(Belirtilmedi)'}\nE-posta İçeriği:\n${body}`,
       {
@@ -635,19 +620,14 @@ export async function scanEmailWithGemini(
           },
           required: ['summary', 'urgency', 'extractedTasks'],
         },
-      }
+      },
+      (data) => Boolean(data?.summary && Array.isArray(data?.extractedTasks))
     );
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<
-      Omit<EmailScanResult, 'durationMs'>
-    >;
-    if (!parsed?.summary || !Array.isArray(parsed?.extractedTasks)) {
-      throw new Error('Eksik e-posta tarama çıktısı');
-    }
     return {
-      summary: parsed.summary,
+      summary: parsed.summary!,
       urgency: parsed.urgency || 'Orta',
-      extractedTasks: parsed.extractedTasks,
+      extractedTasks: parsed.extractedTasks!,
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
     };
   } catch (err) {
@@ -742,7 +722,10 @@ export async function generateRoadmapWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await callGeminiWithFallback(
+    const parsed = await callGeminiWithFallback<{
+      scenarios?: Record<ScenarioKey, ScenarioPlan>;
+      risks?: RiskItem[];
+    }>(
       ai,
       `Hedef: ${goal}\nHaftalık Süre: ${hours} saat\nÖğrenme Tarzı: ${style}\nKısıtlar: ${constraints}`,
       {
@@ -774,18 +757,12 @@ export async function generateRoadmapWithGemini(
           },
           required: ['scenarios', 'risks'],
         },
-      }
+      },
+      (data) => Boolean(data?.scenarios?.A && data?.scenarios?.B && data?.scenarios?.C)
     );
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as {
-      scenarios?: Record<ScenarioKey, ScenarioPlan>;
-      risks?: RiskItem[];
-    };
-    if (!parsed?.scenarios?.A || !parsed?.scenarios?.B || !parsed?.scenarios?.C) {
-      throw new Error('Eksik senaryo çıktısı');
-    }
     return {
-      scenarios: parsed.scenarios,
+      scenarios: parsed.scenarios!,
       risks: Array.isArray(parsed.risks) ? parsed.risks : [],
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
       usedLocalFallback: false,
@@ -1009,7 +986,9 @@ export async function revisePlanWithGemini(
 
   try {
     const ai = getBrowserGeminiClient(userApiKey);
-    const response = await callGeminiWithFallback(
+    const parsed = await callGeminiWithFallback<
+      Partial<Omit<RevisePlanResponse, 'durationMs' | 'usedLocalFallback'>>
+    >(
       ai,
       JSON.stringify({
         feedback,
@@ -1125,19 +1104,14 @@ export async function revisePlanWithGemini(
             'addedResources',
           ],
         },
-      }
+      },
+      (data) => Boolean(data?.reply && Array.isArray(data?.updatedDailyTasks))
     );
 
-    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<
-      Omit<RevisePlanResponse, 'durationMs' | 'usedLocalFallback'>
-    >;
-    if (!parsed?.reply || !Array.isArray(parsed?.updatedDailyTasks)) {
-      throw new Error('Eksik revizyon çıktısı');
-    }
     return {
-      reply: parsed.reply,
-      feedbackSummary: parsed.feedbackSummary || parsed.reply,
-      updatedDailyTasks: parsed.updatedDailyTasks,
+      reply: parsed.reply!,
+      feedbackSummary: parsed.feedbackSummary || parsed.reply!,
+      updatedDailyTasks: parsed.updatedDailyTasks!,
       updatedTimelineBlocks: Array.isArray(parsed.updatedTimelineBlocks)
         ? parsed.updatedTimelineBlocks
         : [],
