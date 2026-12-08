@@ -99,11 +99,12 @@ interface GenerateConfigBase {
 
 function parseModelJson<T>(rawText?: string): T {
   const trimmed = (rawText ?? '').trim();
-  const unwrapped = trimmed
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = (fencedMatch ? fencedMatch[1] : trimmed)
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/\s*```$/i, '')
     .trim();
-  return JSON.parse(unwrapped || '{}') as T;
+  return JSON.parse(candidate || '{}') as T;
 }
 
 async function callGeminiWithFallback<T>(
@@ -1105,17 +1106,34 @@ export async function revisePlanWithGemini(
           ],
         },
       },
-      (data) => Boolean(data?.reply && Array.isArray(data?.updatedDailyTasks))
+      (data) =>
+        Boolean(
+          typeof data?.reply === 'string' &&
+            data.reply.trim().length > 0 &&
+            Array.isArray(data?.updatedDailyTasks)
+        )
     );
 
+    const safeReply = String(parsed.reply || '').trim() || 'Planınız güncellendi.';
+    const safeSummary =
+      String(parsed.feedbackSummary || '').trim() || safeReply;
+
     return {
-      reply: parsed.reply!,
-      feedbackSummary: parsed.feedbackSummary || parsed.reply!,
-      updatedDailyTasks: parsed.updatedDailyTasks!,
+      reply: safeReply,
+      feedbackSummary: safeSummary,
+      updatedDailyTasks: (parsed.updatedDailyTasks || []).filter(
+        (t) => t && typeof t.title === 'string' && t.title.trim().length > 0
+      ),
       updatedTimelineBlocks: Array.isArray(parsed.updatedTimelineBlocks)
-        ? parsed.updatedTimelineBlocks
+        ? parsed.updatedTimelineBlocks.filter(
+            (b) => b && typeof b.title === 'string' && b.title.trim().length > 0
+          )
         : [],
-      addedResources: Array.isArray(parsed.addedResources) ? parsed.addedResources : [],
+      addedResources: Array.isArray(parsed.addedResources)
+        ? parsed.addedResources.filter(
+            (r) => r && typeof r.title === 'string' && r.title.trim().length > 0
+          )
+        : [],
       durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
       usedLocalFallback: false,
     };

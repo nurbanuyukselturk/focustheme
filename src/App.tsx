@@ -949,84 +949,84 @@ export default function App() {
         userApiKey
       );
 
-      const newDaily: RoadmapTask[] = (data.updatedDailyTasks || []).map(
-        (t: {
-          timeLabel: string;
-          title: string;
-          duration: string;
-          durationMins: number;
-          done: boolean;
-          changeReason: string;
-        }) => ({
-          id: makeSafeId('rev'),
-          kind: 'daily' as const,
-          dateKey: selectedDateKey,
-          timeLabel: (t.timeLabel || 'Odak').slice(0, 40),
-          title: t.title.slice(0, 240),
-          duration: (t.duration || `${t.durationMins || 30} dk`).slice(0, 40),
-          durationMins: Math.min(600, Math.max(5, Number(t.durationMins) || 30)),
-          tag: 'Revize',
-          resourceType: 'Görev',
-          done: Boolean(t.done),
-          source: 'ai-feedback' as const,
-          feedbackNote: (t.changeReason || data.feedbackSummary || '').slice(0, 300),
-        })
-      );
+      const safeDateKey = (selectedDateKey || DEFAULT_DATE_KEY).trim().slice(0, 32) || DEFAULT_DATE_KEY;
+      const safeReply = String(data.reply || '').trim().slice(0, 1000) || 'Planınız güncellendi.';
+      const safeSummary =
+        String(data.feedbackSummary || safeReply).trim().slice(0, 500) || safeReply.slice(0, 500);
 
-      const newTimeline: RoadmapTask[] = (data.updatedTimelineBlocks || []).map(
-        (b: {
-          timeLabel: string;
-          title: string;
-          duration: string;
-          durationMins: number;
-          tag: string;
-          changeReason: string;
-        }) => ({
-          id: makeSafeId('revtl'),
-          kind: 'timeline' as const,
-          dateKey: selectedDateKey,
-          timeLabel: (b.timeLabel || '18:00').slice(0, 40),
-          title: b.title.slice(0, 240),
-          duration: (b.duration || `${b.durationMins || 30} dk`).slice(0, 40),
-          durationMins: Math.min(600, Math.max(5, Number(b.durationMins) || 30)),
-          tag: (b.tag || 'Revize').slice(0, 40),
-          resourceType: 'Blok',
-          done: false,
-          source: 'ai-feedback' as const,
-          feedbackNote: (b.changeReason || data.feedbackSummary || '').slice(0, 300),
+      const newDaily: RoadmapTask[] = (data.updatedDailyTasks || [])
+        .map((t): RoadmapTask | null => {
+          const mins = Math.min(600, Math.max(5, Number(t?.durationMins) || 30));
+          const title = String(t?.title ?? '').trim().slice(0, 240);
+          if (!title) return null;
+          return {
+            id: makeSafeId('rev'),
+            kind: 'daily',
+            dateKey: safeDateKey,
+            timeLabel: String(t?.timeLabel ?? '').trim().slice(0, 40) || 'Odak',
+            title,
+            duration: String(t?.duration ?? '').trim().slice(0, 40) || `${mins} dk`,
+            durationMins: mins,
+            tag: 'Revize',
+            resourceType: 'Görev',
+            done: Boolean(t?.done),
+            source: 'ai-feedback',
+            feedbackNote: String(t?.changeReason || safeSummary).trim().slice(0, 300),
+          };
         })
-      );
+        .filter((item): item is RoadmapTask => item !== null);
 
-      const addedRes: RoadmapTask[] = (data.addedResources || []).map(
-        (r: {
-          resourceType: string;
-          title: string;
-          duration: string;
-          durationMins: number;
-          tag: string;
-          changeReason: string;
-        }) => ({
-          id: makeSafeId('revres'),
-          kind: 'resource' as const,
-          dateKey: 'general',
-          timeLabel: (r.tag || 'Kaynak').slice(0, 40),
-          title: r.title.slice(0, 240),
-          duration: (r.duration || `${r.durationMins || 30} dk`).slice(0, 40),
-          durationMins: Math.min(600, Math.max(5, Number(r.durationMins) || 30)),
-          tag: (r.tag || 'Okuma').slice(0, 40),
-          resourceType: (r.resourceType || 'Doküman').slice(0, 40),
-          done: false,
-          source: 'ai-feedback' as const,
-          feedbackNote: (r.changeReason || data.feedbackSummary || '').slice(0, 300),
+      const newTimeline: RoadmapTask[] = (data.updatedTimelineBlocks || [])
+        .map((b): RoadmapTask | null => {
+          const mins = Math.min(600, Math.max(5, Number(b?.durationMins) || 30));
+          const title = String(b?.title ?? '').trim().slice(0, 240);
+          if (!title) return null;
+          return {
+            id: makeSafeId('revtl'),
+            kind: 'timeline',
+            dateKey: safeDateKey,
+            timeLabel: String(b?.timeLabel ?? '').trim().slice(0, 40) || '18:00',
+            title,
+            duration: String(b?.duration ?? '').trim().slice(0, 40) || `${mins} dk`,
+            durationMins: mins,
+            tag: String(b?.tag ?? '').trim().slice(0, 40) || 'Revize',
+            resourceType: 'Blok',
+            done: false,
+            source: 'ai-feedback',
+            feedbackNote: String(b?.changeReason || safeSummary).trim().slice(0, 300),
+          };
         })
-      );
+        .filter((item): item is RoadmapTask => item !== null);
+
+      const addedRes: RoadmapTask[] = (data.addedResources || [])
+        .map((r): RoadmapTask | null => {
+          const mins = Math.min(600, Math.max(5, Number(r?.durationMins) || 30));
+          const title = String(r?.title ?? '').trim().slice(0, 240);
+          if (!title) return null;
+          const tag = String(r?.tag ?? '').trim().slice(0, 40) || 'Okuma';
+          return {
+            id: makeSafeId('revres'),
+            kind: 'resource',
+            dateKey: 'general',
+            timeLabel: tag,
+            title,
+            duration: String(r?.duration ?? '').trim().slice(0, 40) || `${mins} dk`,
+            durationMins: mins,
+            tag,
+            resourceType: String(r?.resourceType ?? '').trim().slice(0, 40) || 'Doküman',
+            done: false,
+            source: 'ai-feedback',
+            feedbackNote: String(r?.changeReason || safeSummary).trim().slice(0, 300),
+          };
+        })
+        .filter((item): item is RoadmapTask => item !== null);
 
       // Seçili güne ait eski AI-görevlerini ve AI-zaman bloklarını yenileriyle değiştir, manuel eklenenleri koru!
       const toRemoveIds = new Set(
         tasks
           .filter(
             (t) =>
-              t.dateKey === selectedDateKey &&
+              t.dateKey === safeDateKey &&
               (t.kind === 'daily' || t.kind === 'timeline') &&
               t.source !== 'manual'
           )
@@ -1038,13 +1038,14 @@ export default function App() {
       setTasks(nextAllTasks);
 
       const affectedCount = newDaily.length + newTimeline.length + addedRes.length;
+      const safePrompt = feedbackText.trim().slice(0, 500) || 'Geri bildirim';
       const fbEntry: FeedbackEntry = {
         id: makeSafeId('fb'),
-        userPrompt: feedbackText.slice(0, 500),
-        aiReply: String(data.reply || '').slice(0, 1000),
-        feedbackSummary: String(data.feedbackSummary || data.reply || '').slice(0, 500),
+        userPrompt: safePrompt,
+        aiReply: safeReply,
+        feedbackSummary: safeSummary,
         affectedCount,
-        dateKey: selectedDateKey,
+        dateKey: safeDateKey,
         durationMs: Number(data.durationMs || 0),
         createdAtIso: new Date().toISOString(),
       };
@@ -1052,11 +1053,32 @@ export default function App() {
 
       if (firebaseUser && firebaseUser.emailVerified) {
         try {
+          const userDocRef = doc(db, 'users', firebaseUser.uid);
+          const userSnap = await getDoc(userDocRef);
+          if (!userSnap.exists()) {
+            const safeEmail = (firebaseUser.email || 'user@example.com').slice(0, 254);
+            const safeDisplay =
+              (firebaseUser.displayName || safeEmail.split('@')[0] || 'Öğrenci').slice(0, 120);
+            await setDoc(userDocRef, {
+              uid: firebaseUser.uid,
+              email: safeEmail,
+              displayName: safeDisplay,
+              role: 'Kişisel Gelişim & Planlama',
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          }
+
           const batch = writeBatch(db);
+          let opCount = 0;
           for (const id of toRemoveIds) {
-            batch.delete(doc(db, 'users', firebaseUser.uid, 'tasks', id));
+            if (/^[a-zA-Z0-9_-]{1,128}$/.test(id) && opCount < 440) {
+              batch.delete(doc(db, 'users', firebaseUser.uid, 'tasks', id));
+              opCount += 1;
+            }
           }
           for (const t of [...newDaily, ...newTimeline, ...addedRes]) {
+            if (opCount >= 490) break;
             batch.set(doc(db, 'users', firebaseUser.uid, 'tasks', t.id), {
               ownerId: firebaseUser.uid,
               kind: t.kind,
@@ -1073,18 +1095,19 @@ export default function App() {
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
+            opCount += 1;
           }
           batch.set(doc(db, 'users', firebaseUser.uid, 'feedbackLogs', fbEntry.id), {
             ownerId: firebaseUser.uid,
             userPrompt: fbEntry.userPrompt,
             aiReply: fbEntry.feedbackSummary,
-            affectedCount: fbEntry.affectedCount,
+            affectedCount: Math.min(50, Math.max(0, fbEntry.affectedCount)),
             dateKey: fbEntry.dateKey,
             createdAt: serverTimestamp(),
           });
           await batch.commit();
         } catch (err) {
-          handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}/tasks`);
+          console.error('Live revision Firestore sync failed:', err);
         }
       }
 
@@ -1094,7 +1117,7 @@ export default function App() {
         notify(`Geri bildiriminiz ${fbEntry.durationMs} ms içinde programa uygulandı!`);
       }
       return {
-        reply: data.reply,
+        reply: safeReply,
         durationMs: fbEntry.durationMs,
         usedLocalFallback: data.usedLocalFallback,
       };

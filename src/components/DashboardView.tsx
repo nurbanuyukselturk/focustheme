@@ -302,22 +302,34 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       { id: `u-${Date.now()}`, role: 'user', text: cleanText },
     ]);
 
-    const res = await onApplyAiFeedback(cleanText);
-    if (res) {
-      setDismissedFeedbackBannerId(null);
-      setChatBubbles((prev) => [
-        ...prev,
-        {
-          id: `a-${Date.now()}`,
-          role: 'ai',
-          text: res.reply,
-          meta: res.usedLocalFallback
-            ? 'Koçluk modu · Programda işaretlendi'
-            : `${res.durationMs} ms · Programda işaretlendi`,
-        },
-      ]);
+    try {
+      const res = await onApplyAiFeedback(cleanText);
+      if (res) {
+        setDismissedFeedbackBannerId(null);
+        setChatBubbles((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'ai',
+            text: res.reply,
+            meta: res.usedLocalFallback
+              ? 'Koçluk modu · Programda işaretlendi'
+              : `${res.durationMs} ms · Programda işaretlendi`,
+          },
+        ]);
+      } else {
+        setChatBubbles((prev) => [
+          ...prev,
+          {
+            id: `a-${Date.now()}`,
+            role: 'ai',
+            text: 'Devam etmek için geçerli bir Gemini API anahtarı girmeniz gerekiyor.',
+          },
+        ]);
+      }
+    } finally {
+      setRevising(false);
     }
-    setRevising(false);
   };
 
   const handleFeedbackFormSubmit = async (e: React.FormEvent) => {
